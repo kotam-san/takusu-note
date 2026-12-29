@@ -2,8 +2,8 @@
 // 表示はすべて textContent で入れる（AIの出力や自由記述をHTMLとして解釈しない）。
 
 import {
-  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipLesson, deepForRound, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
-  makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
+  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, draftShelf, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
+  makeBackup, memoEntries, memoOf, nudgeLines, nudgeShown, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
 } from "./core.js";
 import { INDUSTRY_OTHER_MAX, PROFILE_FIELDS, ROLE_FIELDS, TITLE_MAX, validateProfile } from "./profile.js";
 import {
@@ -64,7 +64,7 @@ function footer() {
       h("br"), "掲載の回答例はすべて架空です。");
   }
   return h("footer", {},
-    "試作版です。答えは診断のために AI（Claude）へ送られますが、サーバーには保存しません。記録はこのブラウザの中だけに残ります。",
+    "試作版です。答えは診断のために AI（Claude）へ送られますが、サーバーには保存しません。記録と途中の回の答えは、このブラウザの中だけに残ります。",
     h("br"), "掲載の回答例はすべて架空です。");
 }
 
@@ -83,6 +83,16 @@ const key = (role) => `tn.v1.${role}`;
 let storeVersion = 0; // 手元モード：古い画面からの上書きを入口が断るための番号
 let saveError = "";
 
+// 公開バージョンで、端末にある記録。無ければ空の記録、読めなければ null
+function deviceStore(role) {
+  try {
+    const raw = localStorage.getItem(key(role));
+    return raw ? validateStore(JSON.parse(raw)) : emptyStore();
+  } catch {
+    return null;
+  }
+}
+
 async function load(role) {
   if (HAND) {
     const data = await local("GET", `/api/store/${role}`);
@@ -90,14 +100,8 @@ async function load(role) {
     if (data.broken) return { store: emptyStore(), broken: true };
     return { store: data.store ?? emptyStore(), broken: false };
   }
-  try {
-    const raw = localStorage.getItem(key(role));
-    if (!raw) return { store: emptyStore(), broken: false };
-    const data = validateStore(JSON.parse(raw));
-    return data ? { store: data, broken: false } : { store: emptyStore(), broken: true };
-  } catch {
-    return { store: emptyStore(), broken: true };
-  }
+  const store = deviceStore(role);
+  return { store: store ?? emptyStore(), broken: !store };
 }
 
 async function save() {
@@ -112,43 +116,72 @@ async function save() {
       return false;
     }
   }
-  try {
-    localStorage.setItem(key(state.role), JSON.stringify(state.store));
-    return true;
-  } catch {
-    return false;
-  }
+  const put = () => {
+    try {
+      localStorage.setItem(key(state.role), JSON.stringify(state.store));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // 空きが足りなければ、途中の回（どちらの立場のものも）をどけてからもう一度。記録の方を優先する。
+  // この立場の途中の回は、保存のあとで消すことが多いので、もう一方を先に戻す
+  const other = Object.keys(ROLE_NAME).filter((role) => role !== state.role);
+  return put() || shelf.makeRoom([...other, state.role].map(draftKey), put);
 }
 
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
 
 // ---------------------------------------------------------------- 途中の回（下書き）
-// ページを離れて戻っても続きから開けるよう、途中の回をこのタブ（sessionStorage）に残す。
-// 回を保存したら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
+// ページを離れて戻っても続きから開けるよう、途中の回を残す。公開バージョンは、ブラウザを閉じても続けられるよう端末（localStorage）に。
+// 記録を端末に保存できていない間は、このタブの中だけ（sessionStorage）に置く。閉じて開き直すと記録が前に戻り、続きが合わなく
+// なるため。前に端末へ残した、保存できなかった回の途中も書き換えない。
+// 手元モードはいつもこのタブの中だけ。記録のフォルダを切り替えて使えるので、端末に残すと別のフォルダの回に混ざる。
+// 回を保存できたら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
 
 const draftKey = (role) => `tn.draft.${role}`;
+const shelf = draftShelf(() => sessionStorage, HAND ? null : () => localStorage);
 let draft = null;
 
-function readDraft(role) {
-  try { return JSON.parse(sessionStorage.getItem(draftKey(role)) ?? "null"); } catch { return null; }
-}
+// 端末に残せたら true（閉じても続きから開ける）
 function writeDraft() {
-  if (!draft || !state.role) return;
-  try { sessionStorage.setItem(draftKey(state.role), JSON.stringify(draft)); } catch {}
+  if (!draft || !state.role) return false;
+  // 一度でも記録とずれた回は、印（tab_only）をつけて最後までタブの中だけに置く。読み込み直すと画面の記録も端末のものに
+  // 戻るので、あとから比べても、ずれていたことが分からない。前回の一歩の結果が未記録のまま進んでいる回も、
+  // その保存に失敗した回なので同じ（前の版が残した回には印が無い）
+  if (!HAND && !draft.tab_only && (openPrevStep() || !sameStore(deviceStore(state.role), state.store))) draft.tab_only = true;
+  return shelf.write(draftKey(state.role), draft, !draft.tab_only);
 }
+// 途中の回をすべて消す（記録を保存した・消した・置き換えたとき）
 function clearDraft(role = state.role) {
   draft = null;
-  try { sessionStorage.removeItem(draftKey(role)); } catch {}
+  shelf.drop(draftKey(role));
+}
+// いまの回の途中だけを消す（やり直すとき・何も答えずに離れるとき）。保存できなかった前の回の途中は残す
+function dropThisRound() {
+  draft = null;
+  shelf.drop(draftKey(state.role), (saved) => isThisRound(saved));
 }
 
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
 // 今の回に出す深掘りの問い。回を重ねるごとに増える（deepForRound）
-const quizDeep = () => deepForRound(state.store.next_deep ?? QUESTIONS[state.role].deep, state.store.rounds.length + 1);
+const quizDeep = (role = state.role, store = state.store) => deepForRound(store.next_deep ?? QUESTIONS[role].deep, store.rounds.length + 1);
+
+// 結果をまだ聞いていない前回の一歩。無ければ null（いつもは、聞いて保存してから次の回へ進む）
+const openPrevStep = () => {
+  const last = state.store.rounds.at(-1);
+  return last && last.step && last.step_done == null ? last : null;
+};
+
+// 下書きが、この記録の次の回のものか
+const isThisRound = (saved, role = state.role, store = state.store) =>
+  draftMatches(saved, store.rounds, quizDeep(role, store).map((d) => d.text));
 
 // 下書きのいちばん先まで進んだ画面を開き直す。開けなければ捨ててホームへ
 function resumeDraft(saved) {
   try {
     draft = saved;
+    writeDraft(); // 前の版がこのタブに残した途中の回は、ここで端末へ移る
     if (saved.kind === "short") {
       state.current = saved.current ?? null;
       if (saved.stage === "short_steps") showShortSteps(true);
@@ -161,22 +194,25 @@ function resumeDraft(saved) {
     }
     return true;
   } catch {
-    clearDraft();
+    dropThisRound();
     state.current = null;
     return false;
   }
 }
 
+// 再開した画面の最初に出すもの。何週間か空けて続きを開くことがあるので、相談を勧めるカードもここで判定する（出した合図は出さない）
 function resumedNote() {
-  return h("section", { class: "card" },
-    h("p", { class: "notice", style: "margin:0 0 10px" }, "途中から再開しました。入力していた内容を戻しています。"),
-    h("button", { onclick: () => { clearDraft(); state.current = null; showHome(); } }, "最初からやり直す"));
+  return h("div", {},
+    h("section", { class: "card" },
+      h("p", { class: "notice", style: "margin:0 0 10px" }, "途中から再開しました。入力していた内容を戻しています。"),
+      h("button", { onclick: () => { dropThisRound(); state.current = null; showHome(); } }, "最初からやり直す")),
+    outsideNudgeCard(state.store.rounds.length + 1, () => {}));
 }
 
 // 途中の回をやめて、ホーム（はじめての回ならはじめの画面）へ戻る。入力と AI の返事は下書きに残り、
 // 次に開くと続きから始められる。何も答えていないときは残さない
 function leaveRound(untouched = false) {
-  if (untouched) clearDraft();
+  if (untouched) dropThisRound();
   state.current = null;
   if (state.store.rounds.length) showHome();
   else showStart();
@@ -187,11 +223,9 @@ function leaveButton(isUntouched = () => false) {
     h("button", { class: "quiet", onclick: () => leaveRound(isUntouched()) }, state.store.rounds.length ? "ホームへ戻る" : "はじめに戻る"));
 }
 
-// 続きがある途中の回（ホームのボタンの文と、開く先の判定で同じものを使う）
-const resumableDraft = () => {
-  const saved = readDraft(state.role);
-  return draftMatches(saved, state.store.rounds, quizDeep().map((d) => d.text)) ? saved : null;
-};
+// 続きがある途中の回（はじめの画面の印・ホームのボタンの文・開く先の判定で同じものを使う）
+const resumableDraft = (role = state.role, store = state.store) =>
+  (store && shelf.all(draftKey(role)).find((saved) => isThisRound(saved, role, store))) || null;
 
 // AI に渡すこれまでの記録（直近12回）と前回の一歩。ショート回は点数の代わりに気づきを1つ添える
 function historyForAI() {
@@ -262,10 +296,11 @@ function showStart() {
   state = { role: null, store: null, current: null };
   draft = null;
   where("はじめ");
-  // 途中の回がある立場には印をつける（押すと続きから開く）
+  // 途中の回がある立場には印をつける（押すと続きから開く）。手元モードの記録は、立場を選ぶまで読まない
+  const hasDraft = (role) => (HAND ? shelf.all(draftKey(role)).length > 0 : resumableDraft(role, deviceStore(role)));
   const roleButton = (role, desc) =>
     h("button", { onclick: () => chooseRole(role) }, h("b", {}, ROLE_NAME[role]), desc,
-      readDraft(role) ? h("span", { class: "resume" }, "途中の回があります") : null);
+      hasDraft(role) ? h("span", { class: "resume" }, "途中の回があります") : null);
 
   screen(
     h("h1", {}, "託すノート"),
@@ -301,9 +336,10 @@ async function chooseRole(role) {
     screen(errorBox(HAND ? "記録のファイルが読めませんでした。新しく始めます。" : "このブラウザの記録が読めませんでした。新しく始めます。"), again, err);
     return;
   }
-  const saved = readDraft(role);
-  if (draftMatches(saved, store.rounds, quizDeep().map((d) => d.text)) && resumeDraft(saved)) return;
-  clearDraft(role);
+  const saved = resumableDraft();
+  if (saved && resumeDraft(saved)) return;
+  draft = null;
+  shelf.drop(draftKey(role), (old) => old && !isThisRound(old)); // 保存済みの回・問いが変わった回の途中は消す
   showHome();
 }
 
@@ -429,8 +465,8 @@ function startRound(kind = "full") {
   if (saved && resumeDraft(saved)) return; // やめて戻ってきた回は、続きから開く
   const short = kind === "short" && state.store.rounds.length >= 1;
   const next = short ? () => showReflect() : () => showQuiz();
-  const last = state.store.rounds.at(-1);
-  if (last && last.step && last.step_done == null) return askPrevStep(last, next);
+  const last = openPrevStep();
+  if (last) return askPrevStep(last, next);
   next();
 }
 
@@ -668,7 +704,7 @@ function showQuiz(resumed = false) {
 function outsideNudgeCard(round, onClose) {
   const signals = nudgeToShow(outsideTalkSignals(state.store.rounds, localDate()), state.store.outside_nudge, round);
   if (!signals.length) return null;
-  state.store.outside_nudge = { round, kinds: signals.map((s) => s.kind) };
+  state.store.outside_nudge = nudgeShown(state.store.outside_nudge, round, signals);
   save().catch(() => {});
   const ok = h("button", {}, "わかりました");
   const card = h("section", { class: "card", "aria-label": NUDGE_TITLE },
@@ -710,7 +746,7 @@ function showDiagnosis(resumed = false) {
   const capture = () => {
     draft.pick = app.querySelector("input[name=pick]:checked")?.value ?? null;
     draft.reply = reply.value;
-    writeDraft();
+    tellSaved(writeDraft());
   };
   const fillSample = h("button", { onclick: () => { app.querySelector("input[name=pick]").checked = true; reply.value = SAMPLE[state.role].reply; err.replaceChildren(h("p", { class: "notice" }, "回答例（架空）を入れました。")); capture(); } }, "回答例で試す");
 
@@ -739,12 +775,19 @@ function showDiagnosis(resumed = false) {
     }
   }));
 
+  // 続きから開けると書くのは、いまの内容を端末に残せているときだけ（ほかはタブを閉じると消える）
+  const savedNote = h("p", { class: "notice" });
+  const tellSaved = (kept) => { savedNote.textContent = `一歩を決めると記録に残り、ホームで読み返せます。${kept ? "途中で閉じても、続きから開けます。" : ""}`; };
+  tellSaved(writeDraft());
+
   where("見立てと3分コーチング", [d.lesson.check.question, d.coaching_question]);
   screen(
     resumed ? resumedNote() : null,
     h("h1", {}, `${round} 回目の見立て`),
     cheerBox(diagnosisNotes(state.store.rounds, state.current)),
-    h("section", { class: "card" }, h("h2", {}, "今の状態"), h("p", {}, d.summary), notes),
+    h("section", { class: "card" }, h("h2", {}, "今の状態"),
+      savedNote,
+      h("p", {}, d.summary), notes),
     h("section", { class: "card" },
       h("h2", {}, "今日の学び"),
       h("div", { class: "lesson" }, h("h3", { style: "margin-top:0" }, d.lesson.title), h("p", {}, d.lesson.body)),
@@ -814,17 +857,26 @@ function showSteps(resumed = false) {
     c.date = localDate();
     c.step = step.slice(0, 80);
     const lesson = clipLesson(c.diagnosis?.lesson);
+    const diagnosis = clipDiagnosis(c.diagnosis);
     const kind = typeof c.concern_kind === "string" && Object.hasOwn(CONCERN_KINDS, c.concern_kind) ? c.concern_kind : null; // 選ばなかった回は書かない
-    state.store.rounds.push({ round: c.round, date: c.date, scores, step: c.step, step_done: null, ...(lesson ? { lesson } : {}), ...(c.memos ? { memos: c.memos } : {}), ...(kind ? { concern_kind: kind } : {}) });
+    state.store.rounds.push({ round: c.round, date: c.date, scores, step: c.step, step_done: null, ...(lesson ? { lesson } : {}), ...(diagnosis ? { diagnosis } : {}), ...(c.memos ? { memos: c.memos } : {}), ...(kind ? { concern_kind: kind } : {}) });
     state.store.next_deep = c.coaching.next_questions.map(({ axis, text, because }) => ({ axis, text, because }));
     state.store.next_examples = Object.fromEntries(AXIS_KEYS.map((k) => [k, c.coaching.fixed_examples[k].slice(0, 120)]));
-    const ok = await save();
+    let ok = await save();
     if (!ok && HAND) {
       Object.assign(state.store, before); // 保存できなかった回は積まない（もう一度押せる）
       return err.replaceChildren(saveFailed());
     }
-    clearDraft(); // 保存した回はもう開き直さない
-    showDone(ok);
+    // 空きが足りないときは、見立てを諦めて点数と一歩を残す
+    let dropped = false;
+    if (!ok && diagnosis) {
+      const saved = state.store.rounds.at(-1);
+      delete saved.diagnosis;
+      ok = dropped = await save();
+      if (!ok) saved.diagnosis = diagnosis;
+    }
+    if (ok) clearDraft(); // 保存した回はもう開き直さない。保存できなかったら残し、開き直したときに一歩を選ぶところから続けられるように
+    showDone(ok, dropped);
   }));
 
   where("今週の一歩", c.coaching.step_options);
@@ -918,7 +970,7 @@ function showShortSteps(resumed = false) {
       state.store.rounds = before; // 保存できなかった回は積まない（もう一度押せる）
       return err.replaceChildren(saveFailed());
     }
-    clearDraft();
+    if (ok) clearDraft(); // 保存できなかったら残す（いつもの回と同じ）
     showDone(ok);
   }));
 
@@ -937,13 +989,15 @@ function showShortSteps(resumed = false) {
   picker.restore();
 }
 
-function showDone(saved) {
+// dropped＝空きが足りず、見立てだけ残せなかった
+function showDone(saved, dropped = false) {
   const c = state.current;
   if (isShort(c)) return showShortDone(saved);
   where("おつかれさま", c.coaching.next_questions.map((q) => q.text));
   screen(
     h("h1", {}, `${c.round} 回目、おつかれさまでした`),
     saved ? null : errorBox("このブラウザに記録を保存できませんでした（プライベートブラウズでは残りません）。"),
+    dropped ? errorBox("このブラウザの空きが足りず、今回の見立ては残せませんでした。点数と一歩は残っています。") : null,
     cheerBox([stepDecidedNote()]),
     HAND ? recordBox(c) : null,
     h("section", { class: "card" },
@@ -987,6 +1041,7 @@ function growthCard(withPast = true) {
   if (!rounds.length) return null;
   const rate = stepDoneRate(rounds);
   const lessons = rounds.filter((r) => r.lesson).reverse();
+  const diagnoses = diagnosisEntries(rounds);
   const memos = memoEntries(rounds);
   const scored = scoredRounds(rounds); // グラフと点数の表は、点数のある回だけ
   const reflections = rounds.filter((r) => isShort(r)).reverse();
@@ -1005,6 +1060,11 @@ function growthCard(withPast = true) {
       h("table", {},
         h("tr", {}, h("th", {}, "回"), AXIS_KEYS.map((k) => h("th", {}, k))),
         scored.map((r) => h("tr", {}, h("td", {}, `${r.round}回目（${r.date}）`), AXIS_KEYS.map((k) => h("td", {}, r.scores[k])))))),
+    diagnoses.length ? h("h3", {}, "これまでの見立て") : null,
+    diagnoses.map((e) => h("details", { class: "learned" },
+      h("summary", {}, `${e.round}回目（${e.date}）の見立て`),
+      e.summary ? h("p", {}, e.summary) : null,
+      e.notes.map((n) => h("div", { class: "note" }, h("b", {}, n.label), n.note)))),
     lessons.length ? h("h3", {}, "これまでの学び") : null,
     lessons.map((r) => h("details", { class: "learned" }, h("summary", {}, `${r.round}回目：${r.lesson.title}`), h("p", {}, r.lesson.body))),
     memos.length ? h("h3", {}, "これまでのメモ") : null,

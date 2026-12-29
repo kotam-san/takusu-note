@@ -7,6 +7,9 @@ export const AXIS_KEYS = ["A", "B", "C", "D"];
 export const STORE_VERSION = 1;
 export const LESSON_TITLE_MAX = 40;
 export const LESSON_BODY_MAX = 600;
+// 見立て（今の状態と、軸ごとの所見）。画面に出したものを欠けずに残せる長さ（今の状態は、中継が3分コーチングで受け取る上限と同じ）
+export const DIAGNOSIS_SUMMARY_MAX = 600;
+export const DIAGNOSIS_NOTE_MAX = 400;
 // 振り返りだけの回（ショート回）：本人が書いた文と、AI が整理した出来事・やったこと・気づき
 export const REFLECT_TEXT_MAX = 2000;
 export const REFLECT_ITEM_MAX = 80;
@@ -36,6 +39,7 @@ export function validateStore(data) {
     if (!isStr(r.step ?? "", 80)) return null;
     if (![true, false, null, undefined].includes(r.step_done)) return null;
     if (r.lesson != null && !(isStr(r.lesson?.title, LESSON_TITLE_MAX) && isStr(r.lesson?.body, LESSON_BODY_MAX))) return null;
+    if (r.diagnosis != null && (isShort(r) || !validDiagnosis(r.diagnosis))) return null; // 無い古い記録も通す。null は無いのと同じ
     if (!validMiss(r)) return null;
     if (r.concern_kind != null && !isConcernKind(r.concern_kind)) return null; // null は無いのと同じ
     if (!validMemos(r.memos)) return null;
@@ -142,6 +146,37 @@ export function clipLesson(lesson) {
   return { title: lesson.title.slice(0, LESSON_TITLE_MAX), body: lesson.body.slice(0, LESSON_BODY_MAX) };
 }
 
+// その回の見立てを記録に残す形にする。{ summary, notes: { A: 文, … } }。画面と同じく、軸ごとに最初の所見を使う。
+// 文が1つも無ければ null（見立ての無い回として残す）
+export function clipDiagnosis(d) {
+  const text = (v, max) => (typeof v === "string" && v.trim() !== "" ? v.slice(0, max) : "");
+  const list = Array.isArray(d?.axis_notes) ? d.axis_notes : [];
+  const summary = text(d?.summary, DIAGNOSIS_SUMMARY_MAX);
+  const notes = Object.fromEntries(AXIS_KEYS
+    .map((k) => [k, text(list.find((n) => n?.axis === k)?.note, DIAGNOSIS_NOTE_MAX)])
+    .filter(([, note]) => note));
+  return summary || Object.keys(notes).length ? { summary, notes } : null;
+}
+
+function validDiagnosis(d) {
+  if (!d || typeof d !== "object" || !isStr(d.summary, DIAGNOSIS_SUMMARY_MAX)) return false;
+  if (!d.notes || typeof d.notes !== "object" || Array.isArray(d.notes)) return false;
+  return Object.entries(d.notes).every(([k, note]) => AXIS_KEYS.includes(k) && isStr(note, DIAGNOSIS_NOTE_MAX));
+}
+
+// これまでの見立てを、読み返す形にする。新しい回が先。所見は A〜D の順。見立ての無い回は含めない
+export function diagnosisEntries(rounds) {
+  return rounds
+    .filter((r) => r.diagnosis)
+    .map((r) => ({
+      round: r.round,
+      date: r.date,
+      summary: r.diagnosis.summary,
+      notes: AXIS_KEYS.filter((k) => r.diagnosis.notes[k]).map((k) => ({ label: AXIS_NAMES[k], note: r.diagnosis.notes[k] })),
+    }))
+    .reverse();
+}
+
 // 今日の学びの確かめ（正解の無い問い）で、選んだ選択肢に続けて考える問い。判定はしない。
 // 前の中継の形（正解つき：answer_index・explanation）が届いたときは、正解・不正解を言わず説明だけを返す
 export function lessonFollowUp(check, i) {
@@ -165,6 +200,51 @@ export function draftMatches(draft, rounds, deepTexts) {
   if (draft.stage !== "quiz" && !(draft.current?.diagnosis && typeof draft.current.diagnosis === "object")) return false;
   if (draft.stage === "steps" && !Array.isArray(draft.current?.coaching?.step_options)) return false;
   return true;
+}
+
+// 2つの記録が同じか（端末にある記録と、画面で使っている記録を比べる）。どちらかが読めなければ false。
+// 相談を勧めるカードを出した印（outside_nudge）は、途中の回の続きに関わらないので比べない
+export function sameStore(a, b) {
+  if (!a || !b) return false;
+  const body = ({ outside_nudge: _, ...rest }) => JSON.stringify(rest);
+  return body(a) === body(b);
+}
+
+// 途中の回の置き場所。tab＝このタブの中だけ（閉じると消える）、device＝閉じても残る（手元モードには無い）。
+// 使えない設定のブラウザでは触るだけで失敗するので、「置き場所を返す関数」で受け取り、片方が使えなくてももう片方は使う
+export function draftShelf(tab, device = null) {
+  const boxes = device ? [tab, device] : [tab];
+  const get = (box, key) => { try { return JSON.parse(box().getItem(key) ?? "null"); } catch { return null; } };
+  const put = (box, key, draft) => { try { box().setItem(key, JSON.stringify(draft)); return true; } catch { return false; } };
+  // 消せなければ、空の印（null）で上書きする（消したものを開き直さないように）
+  const remove = (box, key) => { try { box().removeItem(key); } catch { put(box, key, null); } };
+  return {
+    // 残っているもの。タブが先（タブにあるのは、端末に残せなかった続きか、前の版が残したもの）
+    all: (key) => boxes.map((box) => get(box, key)).filter(Boolean),
+    // 端末に残せたら true（閉じても続けられる）。端末に残さないとき・残せないときは、このタブの中だけに置く
+    write(key, draft, toDevice) {
+      if (device && toDevice && put(device, key, draft)) {
+        remove(tab, key);
+        return true;
+      }
+      put(tab, key, draft);
+      return false;
+    },
+    // 消す。which を渡すと、それに合うものだけ（読めなかったものは null で渡る）
+    drop(key, which = () => true) {
+      for (const box of boxes) if (which(get(box, key))) remove(box, key);
+    },
+    // 端末の空きが足りないとき用。端末にある途中の回をいったんどけて fn を試し、keys の順に元へ戻す。どけるものが無ければ試さず false。
+    // 端末に戻せなければこのタブの中に置く（タブに新しい続きがあれば、そちらを残す）
+    makeRoom(keys, fn) {
+      const kept = device ? keys.map((key) => [key, get(device, key)]).filter(([, saved]) => saved) : [];
+      if (!kept.length) return false;
+      for (const [key] of kept) remove(device, key);
+      const ok = fn();
+      for (const [key, saved] of kept) if (!put(device, key, saved) && !get(tab, key)) put(tab, key, saved);
+      return ok;
+    },
+  };
 }
 
 // ---------------------------------------------------------------- 回ごとの深掘りの数
@@ -349,7 +429,7 @@ export function sampleAnswers(sample, deepCount, round, base = emptyAnswers()) {
 // ファイルには、答え・メモ・プロフィールなど記録の全部が入る。読み込むときは、託すノートのものか・今の立場のものか・記録の形か、を確かめる
 
 export const BACKUP_APP = "takusu-note";
-export const BACKUP_MAX_CHARS = 1_000_000; // 記録は100回分でも、これよりずっと小さい
+export const BACKUP_MAX_CHARS = 2_000_000; // 100回分がすべて最大の長さでも収まる（いちばん大きくて約163万字）
 
 export function makeBackup(role, store, now = new Date()) {
   return { app: BACKUP_APP, version: STORE_VERSION, role, exported_on: localDate(now), store };
@@ -501,6 +581,12 @@ export function nudgeToShow(signals, last, round) {
   return signals.filter((s) => (s.kind === "gap"
     ? !(last.round === round && last.kinds.includes("gap"))
     : !(last.kinds.includes(s.kind) && round - last.round < NUDGE_STREAK)));
+}
+
+// 出した合図の印。同じ回で出したものは積み重ねる（途中の回を開き直すたびに、交互に出さないように）
+export function nudgeShown(last, round, signals) {
+  const before = last?.round === round ? last.kinds : [];
+  return { round, kinds: [...new Set([...before, ...signals.map((s) => s.kind)])] };
 }
 
 export function nudgeLines(signals) {
