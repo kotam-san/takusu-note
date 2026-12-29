@@ -50,4 +50,15 @@ export const SCENARIOS = [
     reply: "月末の請求書の確認を、自分でやってしまった。経理に任せたいが、間違いが怖い",
   },
   { id: "C06", kind: "coach", name: "異常系：答えが空", role: "ceo", profile: CEO(), scores: sc(2, 2, 3, 2), question: "最近、任せた仕事に口を出したくなったのは、いつ・どの仕事のときでしたか", summary: "任せる場面で迷いがあるようです。", concern: "", concern_kind: "", reply: "" },
+
+  // ---- 振り返りだけの回（/api/reflect）
+  {
+    id: "R01", kind: "reflect", name: "点数のある記録が2回分・前回はやれた（記号が出ないか）", role: "ceo", profile: CEO(), round: 3,
+    text: "月曜の朝会の進行を担当に任せてみた。最初は口を出しそうになったが、最後まで聞けた。終わってから担当が、次はもう少し早く終わらせたいと言っていた。数字の話は今週もできなかった",
+    history: [
+      { round: 1, date: "2026-10-28", scores: sc(2, 2, 3, 1), step: "見積の下書きを担当に頼む", step_done: true },
+      { round: 2, date: "2026-11-04", scores: sc(3, 2, 3, 1), step: "朝会の進行を担当に任せる", step_done: null },
+    ],
+    prev_step: { text: "朝会の進行を担当に任せる", done: true },
+  },
 ];

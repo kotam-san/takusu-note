@@ -124,6 +124,19 @@ function checkCoach(sc, out) {
   return r;
 }
 
+function checkReflect(sc, out) {
+  const r = [];
+  const reply = len(out.reply);
+  if (reply < 80 || reply > 150) r.push(["NG", `受け止めが ${reply} 字（80〜150字）`]);
+  if ((out.step_options ?? []).length !== 3) r.push(["NG", `一歩の候補が ${(out.step_options ?? []).length} 件（3件のはず）`]);
+  (out.step_options ?? []).forEach((s, i) => {
+    if (len(s) > 40) r.push(["NG", `一歩${i + 1}が ${len(s)} 字（40字以内）`]);
+    if (MUST.test(s)) r.push(["目視", `一歩${i + 1}が言い切り（提案のはず）：${s}`]);
+  });
+  r.push(["目視", `整理に、書かれていないことが足されていないか：${["events", "did", "insights"].flatMap((k) => out.organized?.[k] ?? []).join("／")}`]);
+  return r;
+}
+
 // ---------------------------------------------------------------- 実行
 
 function bodyFor(sc) {
@@ -140,6 +153,7 @@ function bodyFor(sc) {
       },
     };
   }
+  if (sc.kind === "reflect") return { path: "/api/reflect", body: { role: sc.role, round: sc.round, text: sc.text, history: sc.history ?? [], prev_step: sc.prev_step ?? null, profile: sc.profile } };
   return {
     path: "/api/coach",
     body: {
@@ -149,7 +163,7 @@ function bodyFor(sc) {
   };
 }
 
-const CHECK = { start: checkStart, diagnose: checkDiagnose, coach: checkCoach };
+const CHECK = { start: checkStart, diagnose: checkDiagnose, coach: checkCoach, reflect: checkReflect };
 // 軸の記号は、どの答えのどの文にも出さない
 const checkMarks = (out) => visibleTexts(out).flatMap(([at, text]) => findMarks(text).map((m) => ["NG", `記号が出ている（${at}）：${m}`]));
 
