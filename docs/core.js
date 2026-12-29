@@ -216,20 +216,20 @@ export function draftShelf(tab, device = null) {
   const boxes = device ? [tab, device] : [tab];
   const get = (box, key) => { try { return JSON.parse(box().getItem(key) ?? "null"); } catch { return null; } };
   const put = (box, key, draft) => { try { box().setItem(key, JSON.stringify(draft)); return true; } catch { return false; } };
-  const remove = (box, key) => { try { box().removeItem(key); } catch {} };
+  const remove = (box, key) => { try { box().removeItem(key); return true; } catch { return false; } };
   return {
     // 残っているもの。タブが先（タブにあるのは、端末に残せなかった続きか、前の版が残したもの）
     all: (key) => boxes.map((box) => get(box, key)).filter(Boolean),
     // 端末に残せたら true（閉じても続けられる）。端末に残さないとき・残せないときは、このタブの中だけに置く
     write(key, draft, toDevice) {
       if (device && toDevice && put(device, key, draft)) {
-        remove(tab, key);
+        if (!remove(tab, key)) put(tab, key, draft); // 消せなければ同じ中身にする（古い方を先に返さないように）
         return true;
       }
       put(tab, key, draft);
       return false;
     },
-    // 消す。which を渡すと、それに合うものだけ
+    // 消す。which を渡すと、それに合うものだけ（読めなかったものは null で渡る）
     drop(key, which = () => true) {
       for (const box of boxes) if (which(get(box, key))) remove(box, key);
     },

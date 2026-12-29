@@ -140,7 +140,10 @@ let draft = null;
 // 端末に残せたら true（閉じても続きから開ける）
 function writeDraft() {
   if (!draft || !state.role) return false;
-  return shelf.write(draftKey(state.role), draft, !HAND && sameStore(deviceStore(state.role), state.store));
+  // 一度でも記録とずれた回は、印（tab_only）をつけて最後までタブの中だけに置く。読み込み直すと画面の記録も端末のものに
+  // 戻るので、あとから比べても、ずれていたことが分からない
+  if (!HAND && !draft.tab_only && !sameStore(deviceStore(state.role), state.store)) draft.tab_only = true;
+  return shelf.write(draftKey(state.role), draft, !draft.tab_only);
 }
 // 途中の回をすべて消す（記録を保存した・消した・置き換えたとき）
 function clearDraft(role = state.role) {
@@ -319,7 +322,8 @@ async function chooseRole(role) {
   }
   const saved = resumableDraft();
   if (saved && resumeDraft(saved)) return;
-  clearDraft(role);
+  draft = null;
+  shelf.drop(draftKey(role), (old) => old && !isThisRound(old)); // 保存済みの回・問いが変わった回の途中は消す
   showHome();
 }
 
