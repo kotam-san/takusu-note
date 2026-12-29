@@ -76,7 +76,10 @@ async function diagnose(body, ai, count) {
     ...concernBlock(concern, kind),
   ];
 
-  const out = await ai(diagnoseSystem(role), lines.join("\n"), DIAGNOSE_SCHEMA, 6000);
+  const raw = await ai(diagnoseSystem(role), lines.join("\n"), DIAGNOSE_SCHEMA, 6000);
+  // 指示は2〜3個だが、AI が4つ返すことがあり（中身が「まだ分からない」で、4つの種類を1つずつ挙げる）、見立てごと捨てていた。
+  // 空でない先頭の3つに切って通す
+  const out = Array.isArray(raw?.coaching_choices) ? { ...raw, coaching_choices: raw.coaching_choices.filter(filled).slice(0, 3) } : raw;
   if (!validDiagnosis(out)) throw new OutputError("diagnose shape");
 
   await count("rounds_started");
