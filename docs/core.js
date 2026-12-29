@@ -216,14 +216,15 @@ export function draftShelf(tab, device = null) {
   const boxes = device ? [tab, device] : [tab];
   const get = (box, key) => { try { return JSON.parse(box().getItem(key) ?? "null"); } catch { return null; } };
   const put = (box, key, draft) => { try { box().setItem(key, JSON.stringify(draft)); return true; } catch { return false; } };
-  const remove = (box, key) => { try { box().removeItem(key); return true; } catch { return false; } };
+  // 消せなければ、空の印（null）で上書きする（消したものを開き直さないように）
+  const remove = (box, key) => { try { box().removeItem(key); } catch { put(box, key, null); } };
   return {
     // 残っているもの。タブが先（タブにあるのは、端末に残せなかった続きか、前の版が残したもの）
     all: (key) => boxes.map((box) => get(box, key)).filter(Boolean),
     // 端末に残せたら true（閉じても続けられる）。端末に残さないとき・残せないときは、このタブの中だけに置く
     write(key, draft, toDevice) {
       if (device && toDevice && put(device, key, draft)) {
-        if (!remove(tab, key)) put(tab, key, draft); // 消せなければ同じ中身にする（古い方を先に返さないように）
+        remove(tab, key);
         return true;
       }
       put(tab, key, draft);
@@ -233,7 +234,7 @@ export function draftShelf(tab, device = null) {
     drop(key, which = () => true) {
       for (const box of boxes) if (which(get(box, key))) remove(box, key);
     },
-    // 端末の空きが足りないとき用。端末にある途中の回をいったんどけて fn を試し、元に戻す。どけるものが無ければ試さず false。
+    // 端末の空きが足りないとき用。端末にある途中の回をいったんどけて fn を試し、keys の順に元へ戻す。どけるものが無ければ試さず false。
     // 端末に戻せなければこのタブの中に置く（タブに新しい続きがあれば、そちらを残す）
     makeRoom(keys, fn) {
       const kept = device ? keys.map((key) => [key, get(device, key)]).filter(([, saved]) => saved) : [];

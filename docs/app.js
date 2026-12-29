@@ -124,8 +124,10 @@ async function save() {
       return false;
     }
   };
-  // 空きが足りなければ、途中の回（どちらの立場のものも）をどけてからもう一度。記録の方を優先する
-  return put() || shelf.makeRoom(Object.keys(ROLE_NAME).map(draftKey), put);
+  // 空きが足りなければ、途中の回（どちらの立場のものも）をどけてからもう一度。記録の方を優先する。
+  // この立場の途中の回は、保存のあとで消すことが多いので、もう一方を先に戻す
+  const other = Object.keys(ROLE_NAME).filter((role) => role !== state.role);
+  return put() || shelf.makeRoom([...other, state.role].map(draftKey), put);
 }
 
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");

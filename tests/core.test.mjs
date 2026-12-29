@@ -579,6 +579,14 @@ test("途中の回の置き場所：端末の途中の回をいったんどけ�
   assert.equal(tried, false);
 });
 
+test("途中の回の置き場所：消す操作が失敗しても、消したものを開き直さない", () => {
+  const tab = fakeBox(["removeItem"]), device = fakeBox(["removeItem"]);
+  const shelf = draftShelf(() => tab, () => device);
+  shelf.write("k", { text: "1" }, true);
+  shelf.drop("k");
+  assert.deepEqual(shelf.all("k"), []);
+});
+
 test("途中の回の置き場所：条件に合うものだけを消せる。手元モードは端末に置かない", () => {
   const tab = fakeBox(), device = fakeBox();
   const shelf = draftShelf(() => tab, () => device);
