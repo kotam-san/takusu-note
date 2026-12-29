@@ -3,11 +3,11 @@
 // 公開の中継（index.js・Anthropic API）と手元の入口（local/server.mjs・claude -p）の両方が使う。
 
 import {
-  AXES, COACH_SCHEMA, DIAGNOSE_SCHEMA, REFLECT_SCHEMA, START_SCHEMA, coachSystem, diagnoseSystem, reflectSystem, startContent, startSystem,
+  COACH_SCHEMA, DIAGNOSE_SCHEMA, REFLECT_SCHEMA, START_SCHEMA, coachSystem, diagnoseSystem, reflectSystem, startContent, startSystem,
 } from "./prompts.js";
 import { REFLECT_ITEMS_MAX, REFLECT_ITEM_MAX, REFLECT_TEXT_MAX, isMissReason, missDetail, stepMiss } from "../../docs/core.js";
 import { profileText, validateProfile } from "../../docs/profile.js";
-import { CONCERN_KINDS, STEP_MISS_REASONS, STEP_NOTE_MAX, fixedFor } from "../../docs/questions.js";
+import { AXIS_NAMES, CONCERN_KINDS, STEP_MISS_REASONS, STEP_NOTE_MAX, fixedFor } from "../../docs/questions.js";
 
 const AXIS_KEYS = ["A", "B", "C", "D"];
 
@@ -66,9 +66,10 @@ async function diagnose(body, ai, count) {
     "",
     "<answers>",
     "推移用の4問：",
-    ...AXIS_KEYS.map((k) => `- ${k}（${AXES[k]}）：${fixed[k].text} → ${fixed[k].score}`),
+    // 軸は記号でなく名前で渡す（「A=3」のように渡すと、見立ての文にもそのまま出てくる）
+    ...AXIS_KEYS.map((k) => `- ${AXIS_NAMES[k]}：${fixed[k].text} → ${fixed[k].score}点`),
     "深掘りの問い：",
-    ...deep.map((d) => `- [${d.axis}] ${d.text} → ${d.score}`),
+    ...deep.map((d) => `- ${AXIS_NAMES[d.axis]}：${d.text} → ${d.score}点`),
     prev ? fmtPrev(prev) : "",
     "</answers>",
     "",
@@ -106,7 +107,7 @@ async function coach(body, ai, count) {
     prev ? fmtPrev(prev) : "",
     `今回の見立て：${summary}`,
     "推移用の4問：",
-    ...AXIS_KEYS.map((k) => `- ${k}：${fixed[k].text} → ${fixed[k].score}`),
+    ...AXIS_KEYS.map((k) => `- ${k}「${AXIS_NAMES[k]}」：${fixed[k].text} → ${fixed[k].score}点`), // 例を A〜D の欄で返してもらうので、記号も添える
     "</history>",
     "",
     ...concernBlock(concern, kind),
@@ -290,7 +291,7 @@ function checkHistory(v) {
   });
 }
 function fmtHistory(h) {
-  const scores = h.kind === "short" ? "振り返りの回（点数なし）" : AXIS_KEYS.map((k) => `${k}=${h.scores[k]}`).join(" ");
+  const scores = h.kind === "short" ? "振り返りの回（点数なし）" : AXIS_KEYS.map((k) => `${AXIS_NAMES[k]} ${h.scores[k]}点`).join("、");
   const done = h.step_done === true ? "やれた"
     : h.step_done === false ? `やれなかった${h.reason ? `（${STEP_MISS_REASONS[h.reason]}）` : ""}` : "未確認";
   const line = `- ${h.round}回目（${h.date}）${scores}／一歩「${h.step}」→ ${done}`;
