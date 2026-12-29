@@ -210,6 +210,32 @@ export function sameStore(a, b) {
   return body(a) === body(b);
 }
 
+// 途中の回の置き場所。tab＝このタブの中だけ（閉じると消える）、device＝閉じても残る（手元モードには無い）。
+// 使えない設定のブラウザでは触るだけで失敗するので、「置き場所を返す関数」で受け取り、片方が使えなくてももう片方は使う
+export function draftShelf(tab, device = null) {
+  const boxes = device ? [tab, device] : [tab];
+  const get = (box, key) => { try { return JSON.parse(box().getItem(key) ?? "null"); } catch { return null; } };
+  const put = (box, key, draft) => { try { box().setItem(key, JSON.stringify(draft)); return true; } catch { return false; } };
+  const remove = (box, key) => { try { box().removeItem(key); } catch {} };
+  return {
+    // 残っているもの。タブが先（タブにあるのは、端末に残せなかった続きか、前の版が残したもの）
+    all: (key) => boxes.map((box) => get(box, key)).filter(Boolean),
+    // 端末に残せたら true（閉じても続けられる）。端末に残さないとき・残せないときは、このタブの中だけに置く
+    write(key, draft, toDevice) {
+      if (device && toDevice && put(device, key, draft)) {
+        remove(tab, key);
+        return true;
+      }
+      put(tab, key, draft);
+      return false;
+    },
+    // 消す。which を渡すと、それに合うものだけ
+    drop(key, which = () => true) {
+      for (const box of boxes) if (which(get(box, key))) remove(box, key);
+    },
+  };
+}
+
 // ---------------------------------------------------------------- 回ごとの深掘りの数
 
 // N 回目に出す深掘りの問い。list（AI が作った6問など）から DEEP_BY_ROUND[N-1] 問を選ぶ。

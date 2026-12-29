@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
+  BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, draftShelf, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
   nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
 } from "../docs/core.js";
 import { AXIS_NAMES, CHEERS, CHEER_GAP_DAYS, DEEP_BY_ROUND, MEMO_FROM_ROUND, MEMO_MAX, QUESTIONS, SAMPLE } from "../docs/questions.js";
@@ -507,6 +507,60 @@ test("これまでのメモ：新しい回が先。1つの回の中は、推移�
 });
 
 // ---------------------------------------------------------------- 記録のバックアップ
+
+// 保存の置き場所の代わり。fail に入れた操作（getItem・setItem・removeItem）だけ失敗する
+const fakeBox = (fail = []) => {
+  const data = new Map();
+  const op = (name, fn) => (...args) => { if (fail.includes(name)) throw new Error(name); return fn(...args); };
+  return { data, fail, getItem: op("getItem", (k) => data.get(k) ?? null), setItem: op("setItem", (k, v) => data.set(k, v)), removeItem: op("removeItem", (k) => data.delete(k)) };
+};
+
+test("途中の回の置き場所：端末に残せるときは端末だけ、残せないときはこのタブの中だけに置く", () => {
+  const tab = fakeBox(), device = fakeBox();
+  const shelf = draftShelf(() => tab, () => device);
+  assert.equal(shelf.write("k", { text: "1" }, true), true);
+  assert.deepEqual([shelf.all("k"), tab.data.size], [[{ text: "1" }], 0]);
+  // 記録を保存できていない間：端末にあるもの（保存できなかった回）は書き換えず、タブの方を先に返す
+  assert.equal(shelf.write("k", { text: "2" }, false), false);
+  assert.deepEqual(shelf.all("k"), [{ text: "2" }, { text: "1" }]);
+  // 端末がいっぱい：タブに置く
+  device.fail.push("setItem");
+  assert.equal(shelf.write("k", { text: "3" }, true), false);
+  assert.deepEqual(shelf.all("k")[0], { text: "3" });
+  // 端末にまた残せたら、タブの方は消す
+  device.fail.length = 0;
+  assert.equal(shelf.write("k", { text: "4" }, true), true);
+  assert.deepEqual([shelf.all("k"), tab.data.size], [[{ text: "4" }], 0]);
+});
+
+test("途中の回の置き場所：片方が使えなくても、もう片方の途中の回は読めて、消えない", () => {
+  const broken = () => { throw new Error("使えない"); };
+  const device = fakeBox();
+  const shelf = draftShelf(broken, () => device);
+  assert.equal(shelf.write("k", { text: "1" }, true), true);
+  assert.deepEqual(shelf.all("k"), [{ text: "1" }]);
+  const tab = fakeBox();
+  assert.equal(draftShelf(() => tab, broken).write("k", { text: "2" }, true), false);
+  assert.deepEqual(draftShelf(() => tab, broken).all("k"), [{ text: "2" }]);
+  tab.data.set("k", "{壊れた");
+  assert.deepEqual(draftShelf(() => tab, () => device).all("k"), [{ text: "1" }]);
+  assert.equal(draftShelf(broken, broken).write("k", {}, true), false);
+});
+
+test("途中の回の置き場所：条件に合うものだけを消せる。手元モードは端末に置かない", () => {
+  const tab = fakeBox(), device = fakeBox();
+  const shelf = draftShelf(() => tab, () => device);
+  const fill = () => { shelf.write("k", { round: 2 }, true); shelf.write("k", { round: 3 }, false); };
+  fill();
+  shelf.drop("k", (d) => d.round === 3);
+  assert.deepEqual(shelf.all("k"), [{ round: 2 }]);
+  fill();
+  shelf.drop("k");
+  assert.deepEqual([tab.data.size, device.data.size], [0, 0]);
+  const hand = draftShelf(() => tab);
+  assert.equal(hand.write("k", { round: 1 }, true), false);
+  assert.deepEqual([hand.all("k"), device.data.size], [[{ round: 1 }], 0]);
+});
 
 test("記録が同じか：中身が1つでも違えば違う。相談を勧めるカードの印だけは比べない", () => {
   const base = () => ({ ...emptyStore(), rounds: [{ round: 1, date: "2026-12-29", scores: { A: 1, B: 2, C: 3, D: 4 }, step: "試す", step_done: null }] });

@@ -2,7 +2,7 @@
 // 表示はすべて textContent で入れる（AIの出力や自由記述をHTMLとして解釈しない）。
 
 import {
-  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
+  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, draftShelf, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
   makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
 } from "./core.js";
 import { INDUSTRY_OTHER_MAX, PROFILE_FIELDS, ROLE_FIELDS, TITLE_MAX, validateProfile } from "./profile.js";
@@ -127,42 +127,45 @@ async function save() {
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
 
 // ---------------------------------------------------------------- 途中の回（下書き）
-// ページを離れて戻っても続きから開けるよう、途中の回を残す。公開バージョンは、ブラウザを閉じても続けられるよう localStorage に。
-// 手元モードはこのタブの中だけ（sessionStorage）。記録のフォルダを切り替えて使えるので、端末に残すと別のフォルダの回に混ざる。
+// ページを離れて戻っても続きから開けるよう、途中の回を残す。公開バージョンは、ブラウザを閉じても続けられるよう端末（localStorage）に。
+// 記録を端末に保存できていない間は、このタブの中だけ（sessionStorage）に置く。閉じて開き直すと記録が前に戻り、続きが合わなく
+// なるため。前に端末へ残した、保存できなかった回の途中も書き換えない。
+// 手元モードはいつもこのタブの中だけ。記録のフォルダを切り替えて使えるので、端末に残すと別のフォルダの回に混ざる。
 // 回を保存できたら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
 
 const draftKey = (role) => `tn.draft.${role}`;
-// 置き場所。先頭に書き、読むのと消すのは全部（公開バージョンの2つ目は、前の版がこのタブに残した途中の回のため）。
-// 使えない設定のブラウザでは触るだけで失敗するので、try の中で呼ぶ
-const draftBoxes = () => (HAND ? [sessionStorage] : [localStorage, sessionStorage]);
+const shelf = draftShelf(() => sessionStorage, HAND ? null : () => localStorage);
 let draft = null;
-// 画面の記録が、端末にあるものと同じか。違う間（保存に失敗したあと）は下書きを書かない。開き直すと記録が前に戻り、
-// 続きが合わなくなるため（前に残した、保存できなかった回の下書きも上書きしない）。
-// 手元モードは、保存に失敗したら画面の記録を戻すので、いつも同じ
-const storeOnDevice = () => HAND || sameStore(deviceStore(state.role), state.store);
 
-function readDraft(role) {
-  try { return JSON.parse(draftBoxes().map((box) => box.getItem(draftKey(role))).find((v) => v != null) ?? "null"); } catch { return null; }
-}
-// 残せたら true
+// 端末に残せたら true（閉じても続きから開ける）
 function writeDraft() {
-  if (!draft || !state.role || !storeOnDevice()) return false;
-  try { draftBoxes()[0].setItem(draftKey(state.role), JSON.stringify(draft)); return true; } catch { return false; }
+  if (!draft || !state.role) return false;
+  return shelf.write(draftKey(state.role), draft, !HAND && sameStore(deviceStore(state.role), state.store));
 }
+// 途中の回をすべて消す（記録を保存した・消した・置き換えたとき）
 function clearDraft(role = state.role) {
   draft = null;
-  try { for (const box of draftBoxes()) box.removeItem(draftKey(role)); } catch {}
+  shelf.drop(draftKey(role));
+}
+// いまの回の途中だけを消す（やり直すとき・何も答えずに離れるとき）。保存できなかった前の回の途中は残す
+function dropThisRound() {
+  draft = null;
+  shelf.drop(draftKey(state.role), (saved) => isThisRound(saved));
 }
 
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
 // 今の回に出す深掘りの問い。回を重ねるごとに増える（deepForRound）
 const quizDeep = (role = state.role, store = state.store) => deepForRound(store.next_deep ?? QUESTIONS[role].deep, store.rounds.length + 1);
 
+// 下書きが、この記録の次の回のものか
+const isThisRound = (saved, role = state.role, store = state.store) =>
+  draftMatches(saved, store.rounds, quizDeep(role, store).map((d) => d.text));
+
 // 下書きのいちばん先まで進んだ画面を開き直す。開けなければ捨ててホームへ
 function resumeDraft(saved) {
   try {
     draft = saved;
-    if (!HAND && writeDraft()) sessionStorage.removeItem(draftKey(state.role)); // 前の版がこのタブに残した途中の回は、端末へ移す
+    writeDraft(); // 前の版がこのタブに残した途中の回は、ここで端末へ移る
     if (saved.kind === "short") {
       state.current = saved.current ?? null;
       if (saved.stage === "short_steps") showShortSteps(true);
@@ -175,7 +178,7 @@ function resumeDraft(saved) {
     }
     return true;
   } catch {
-    clearDraft();
+    dropThisRound();
     state.current = null;
     return false;
   }
@@ -184,13 +187,13 @@ function resumeDraft(saved) {
 function resumedNote() {
   return h("section", { class: "card" },
     h("p", { class: "notice", style: "margin:0 0 10px" }, "途中から再開しました。入力していた内容を戻しています。"),
-    h("button", { onclick: () => { clearDraft(); state.current = null; showHome(); } }, "最初からやり直す"));
+    h("button", { onclick: () => { dropThisRound(); state.current = null; showHome(); } }, "最初からやり直す"));
 }
 
 // 途中の回をやめて、ホーム（はじめての回ならはじめの画面）へ戻る。入力と AI の返事は下書きに残り、
 // 次に開くと続きから始められる。何も答えていないときは残さない
 function leaveRound(untouched = false) {
-  if (untouched && storeOnDevice()) clearDraft(); // 保存できていない間に残っているのは、前の回の下書きなので消さない
+  if (untouched) dropThisRound();
   state.current = null;
   if (state.store.rounds.length) showHome();
   else showStart();
@@ -202,10 +205,8 @@ function leaveButton(isUntouched = () => false) {
 }
 
 // 続きがある途中の回（はじめの画面の印・ホームのボタンの文・開く先の判定で同じものを使う）
-const resumableDraft = (role = state.role, store = state.store) => {
-  const saved = readDraft(role);
-  return store && draftMatches(saved, store.rounds, quizDeep(role, store).map((d) => d.text)) ? saved : null;
-};
+const resumableDraft = (role = state.role, store = state.store) =>
+  (store && shelf.all(draftKey(role)).find((saved) => isThisRound(saved, role, store))) || null;
 
 // AI に渡すこれまでの記録（直近12回）と前回の一歩。ショート回は点数の代わりに気づきを1つ添える
 function historyForAI() {
@@ -277,7 +278,7 @@ function showStart() {
   draft = null;
   where("はじめ");
   // 途中の回がある立場には印をつける（押すと続きから開く）。手元モードの記録は、立場を選ぶまで読まない
-  const hasDraft = (role) => (HAND ? readDraft(role) : resumableDraft(role, deviceStore(role)));
+  const hasDraft = (role) => (HAND ? shelf.all(draftKey(role)).length > 0 : resumableDraft(role, deviceStore(role)));
   const roleButton = (role, desc) =>
     h("button", { onclick: () => chooseRole(role) }, h("b", {}, ROLE_NAME[role]), desc,
       hasDraft(role) ? h("span", { class: "resume" }, "途中の回があります") : null);
@@ -754,9 +755,9 @@ function showDiagnosis(resumed = false) {
     }
   }));
 
-  // 続きから開けると書くのは、いまの内容を端末に残せているときだけ（手元モードはタブを閉じると消える）
+  // 続きから開けると書くのは、いまの内容を端末に残せているときだけ（ほかはタブを閉じると消える）
   const savedNote = h("p", { class: "notice" });
-  const tellSaved = (kept) => { savedNote.textContent = `一歩を決めると記録に残り、ホームで読み返せます。${kept && !HAND ? "途中で閉じても、続きから開けます。" : ""}`; };
+  const tellSaved = (kept) => { savedNote.textContent = `一歩を決めると記録に残り、ホームで読み返せます。${kept ? "途中で閉じても、続きから開けます。" : ""}`; };
   tellSaved(writeDraft());
 
   where("見立てと3分コーチング", [d.lesson.check.question, d.coaching_question]);
