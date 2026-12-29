@@ -90,6 +90,7 @@ async function load(role) {
     if (data.broken) return { store: emptyStore(), broken: true };
     return { store: data.store ?? emptyStore(), broken: false };
   }
+  storeSaved = true; // 端末の記録を読み直すので、画面と端末はそろう
   try {
     const raw = localStorage.getItem(key(role));
     if (!raw) return { store: emptyStore(), broken: false };
@@ -114,10 +115,11 @@ async function save() {
   }
   try {
     localStorage.setItem(key(state.role), JSON.stringify(state.store));
-    return true;
+    storeSaved = true;
   } catch {
-    return false;
+    storeSaved = false;
   }
+  return storeSaved;
 }
 
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
@@ -128,19 +130,25 @@ const saveFailed = () => errorBox(saveError || "記録を保存できません�
 // 回を保存できたら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
 
 const draftKey = (role) => `tn.draft.${role}`;
-const draftBox = () => (HAND ? sessionStorage : localStorage); // 使えない設定のブラウザでは触るだけで失敗するので、try の中で呼ぶ
+// 置き場所。先頭に書き、読むのと消すのは全部（公開バージョンの2つ目は、前の版がこのタブに残した途中の回のため）。
+// 使えない設定のブラウザでは触るだけで失敗するので、try の中で呼ぶ
+const draftBoxes = () => (HAND ? [sessionStorage] : [localStorage, sessionStorage]);
 let draft = null;
+// 公開バージョンで、画面の記録が端末に保存できているか。できていない間は下書きを書かない。開き直すと記録が前に戻り、
+// 続きが合わなくなるため（前に残した、保存できなかった回の下書きも上書きしない）
+let storeSaved = true;
 
 function readDraft(role) {
-  try { return JSON.parse(draftBox().getItem(draftKey(role)) ?? "null"); } catch { return null; }
+  try { return JSON.parse(draftBoxes().map((box) => box.getItem(draftKey(role))).find((v) => v != null) ?? "null"); } catch { return null; }
 }
+// 残せたら true
 function writeDraft() {
-  if (!draft || !state.role) return;
-  try { draftBox().setItem(draftKey(state.role), JSON.stringify(draft)); } catch {}
+  if (!draft || !state.role || !storeSaved) return false;
+  try { draftBoxes()[0].setItem(draftKey(state.role), JSON.stringify(draft)); return true; } catch { return false; }
 }
 function clearDraft(role = state.role) {
   draft = null;
-  try { draftBox().removeItem(draftKey(role)); } catch {}
+  try { for (const box of draftBoxes()) box.removeItem(draftKey(role)); } catch {}
 }
 
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
@@ -178,7 +186,7 @@ function resumedNote() {
 // 途中の回をやめて、ホーム（はじめての回ならはじめの画面）へ戻る。入力と AI の返事は下書きに残り、
 // 次に開くと続きから始められる。何も答えていないときは残さない
 function leaveRound(untouched = false) {
-  if (untouched) clearDraft();
+  if (untouched && storeSaved) clearDraft(); // 保存できていない間に残っているのは、前の回の下書きなので消さない
   state.current = null;
   if (state.store.rounds.length) showHome();
   else showStart();
@@ -712,7 +720,7 @@ function showDiagnosis(resumed = false) {
   const capture = () => {
     draft.pick = app.querySelector("input[name=pick]:checked")?.value ?? null;
     draft.reply = reply.value;
-    writeDraft();
+    tellSaved(writeDraft());
   };
   const fillSample = h("button", { onclick: () => { app.querySelector("input[name=pick]").checked = true; reply.value = SAMPLE[state.role].reply; err.replaceChildren(h("p", { class: "notice" }, "回答例（架空）を入れました。")); capture(); } }, "回答例で試す");
 
@@ -741,8 +749,10 @@ function showDiagnosis(resumed = false) {
     }
   }));
 
-  // 続きから開けると書くのは、この見立てを端末に残せているときだけ（手元モードはタブを閉じると消える）
-  const kept = !HAND && readDraft(state.role)?.stage === "diagnosis";
+  // 続きから開けると書くのは、いまの内容を端末に残せているときだけ（手元モードはタブを閉じると消える）
+  const savedNote = h("p", { class: "notice" });
+  const tellSaved = (kept) => { savedNote.textContent = `一歩を決めると記録に残り、ホームで読み返せます。${kept && !HAND ? "途中で閉じても、続きから開けます。" : ""}`; };
+  tellSaved(writeDraft());
 
   where("見立てと3分コーチング", [d.lesson.check.question, d.coaching_question]);
   screen(
@@ -750,7 +760,7 @@ function showDiagnosis(resumed = false) {
     h("h1", {}, `${round} 回目の見立て`),
     cheerBox(diagnosisNotes(state.store.rounds, state.current)),
     h("section", { class: "card" }, h("h2", {}, "今の状態"),
-      h("p", { class: "notice" }, `一歩を決めると記録に残り、ホームで読み返せます。${kept ? "途中で閉じても、続きから開けます。" : ""}`),
+      savedNote,
       h("p", {}, d.summary), notes),
     h("section", { class: "card" },
       h("h2", {}, "今日の学び"),
