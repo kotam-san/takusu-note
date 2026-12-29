@@ -233,6 +233,16 @@ export function draftShelf(tab, device = null) {
     drop(key, which = () => true) {
       for (const box of boxes) if (which(get(box, key))) remove(box, key);
     },
+    // 端末の空きが足りないとき用。端末にある途中の回をいったんどけて fn を試し、元に戻す。どけるものが無ければ試さず false。
+    // 端末に戻せなければこのタブの中に置く（タブに新しい続きがあれば、そちらを残す）
+    makeRoom(keys, fn) {
+      const kept = device ? keys.map((key) => [key, get(device, key)]).filter(([, saved]) => saved) : [];
+      if (!kept.length) return false;
+      for (const [key] of kept) remove(device, key);
+      const ok = fn();
+      for (const [key, saved] of kept) if (!put(device, key, saved) && !get(tab, key)) put(tab, key, saved);
+      return ok;
+    },
   };
 }
 

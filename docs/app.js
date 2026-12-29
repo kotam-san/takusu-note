@@ -116,12 +116,16 @@ async function save() {
       return false;
     }
   }
-  try {
-    localStorage.setItem(key(state.role), JSON.stringify(state.store));
-    return true;
-  } catch {
-    return false;
-  }
+  const put = () => {
+    try {
+      localStorage.setItem(key(state.role), JSON.stringify(state.store));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // 空きが足りなければ、途中の回（どちらの立場のものも）をどけてからもう一度。記録の方を優先する
+  return put() || shelf.makeRoom(Object.keys(ROLE_NAME).map(draftKey), put);
 }
 
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
@@ -141,8 +145,9 @@ let draft = null;
 function writeDraft() {
   if (!draft || !state.role) return false;
   // 一度でも記録とずれた回は、印（tab_only）をつけて最後までタブの中だけに置く。読み込み直すと画面の記録も端末のものに
-  // 戻るので、あとから比べても、ずれていたことが分からない
-  if (!HAND && !draft.tab_only && !sameStore(deviceStore(state.role), state.store)) draft.tab_only = true;
+  // 戻るので、あとから比べても、ずれていたことが分からない。前回の一歩の結果が未記録のまま進んでいる回も、
+  // その保存に失敗した回なので同じ（前の版が残した回には印が無い）
+  if (!HAND && !draft.tab_only && (openPrevStep() || !sameStore(deviceStore(state.role), state.store))) draft.tab_only = true;
   return shelf.write(draftKey(state.role), draft, !draft.tab_only);
 }
 // 途中の回をすべて消す（記録を保存した・消した・置き換えたとき）
@@ -159,6 +164,12 @@ function dropThisRound() {
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
 // 今の回に出す深掘りの問い。回を重ねるごとに増える（deepForRound）
 const quizDeep = (role = state.role, store = state.store) => deepForRound(store.next_deep ?? QUESTIONS[role].deep, store.rounds.length + 1);
+
+// 結果をまだ聞いていない前回の一歩。無ければ null（いつもは、聞いて保存してから次の回へ進む）
+const openPrevStep = () => {
+  const last = state.store.rounds.at(-1);
+  return last && last.step && last.step_done == null ? last : null;
+};
 
 // 下書きが、この記録の次の回のものか
 const isThisRound = (saved, role = state.role, store = state.store) =>
@@ -449,8 +460,8 @@ function startRound(kind = "full") {
   if (saved && resumeDraft(saved)) return; // やめて戻ってきた回は、続きから開く
   const short = kind === "short" && state.store.rounds.length >= 1;
   const next = short ? () => showReflect() : () => showQuiz();
-  const last = state.store.rounds.at(-1);
-  if (last && last.step && last.step_done == null) return askPrevStep(last, next);
+  const last = openPrevStep();
+  if (last) return askPrevStep(last, next);
   next();
 }
 

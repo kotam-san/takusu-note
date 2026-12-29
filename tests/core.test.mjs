@@ -555,6 +555,30 @@ test("途中の回の置き場所：タブの方を消せなくても、古い�
   assert.deepEqual(shelf.all("k")[0], { text: "新しい" });
 });
 
+test("途中の回の置き場所：端末の途中の回をいったんどけて試し、元に戻す", () => {
+  const tab = fakeBox(), device = fakeBox();
+  const shelf = draftShelf(() => tab, () => device);
+  shelf.write("k", { text: "1" }, true);
+  shelf.write("other", { text: "別の立場" }, true);
+  // 試している間は、端末に途中の回が無い。結果はそのまま返し、途中の回は端末に戻る
+  assert.equal(shelf.makeRoom(["k", "other"], () => device.data.size === 0), true);
+  assert.equal(shelf.makeRoom(["k", "other"], () => false), false);
+  assert.deepEqual([shelf.all("k"), shelf.all("other"), tab.data.size], [[{ text: "1" }], [{ text: "別の立場" }], 0]);
+  // 端末に戻す場所が無くなったら、このタブの中に置く。タブに新しい続きがあれば、そちらを残す
+  const full = () => { device.fail.push("setItem"); return true; };
+  assert.equal(shelf.makeRoom(["k"], full), true);
+  assert.deepEqual([shelf.all("k"), device.data.has("k")], [[{ text: "1" }], false]);
+  device.fail.length = 0;
+  device.data.set("k", JSON.stringify({ text: "古い" }));
+  assert.equal(shelf.makeRoom(["k"], full), true);
+  assert.deepEqual(shelf.all("k"), [{ text: "1" }]);
+  // どけるものが無ければ、試さない
+  let tried = false;
+  assert.equal(shelf.makeRoom(["none"], () => (tried = true)), false);
+  assert.equal(draftShelf(() => tab).makeRoom(["k"], () => (tried = true)), false);
+  assert.equal(tried, false);
+});
+
 test("途中の回の置き場所：条件に合うものだけを消せる。手元モードは端末に置かない", () => {
   const tab = fakeBox(), device = fakeBox();
   const shelf = draftShelf(() => tab, () => device);
