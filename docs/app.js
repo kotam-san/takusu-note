@@ -860,13 +860,21 @@ function showSteps(resumed = false) {
     state.store.rounds.push({ round: c.round, date: c.date, scores, step: c.step, step_done: null, ...(lesson ? { lesson } : {}), ...(diagnosis ? { diagnosis } : {}), ...(c.memos ? { memos: c.memos } : {}), ...(kind ? { concern_kind: kind } : {}) });
     state.store.next_deep = c.coaching.next_questions.map(({ axis, text, because }) => ({ axis, text, because }));
     state.store.next_examples = Object.fromEntries(AXIS_KEYS.map((k) => [k, c.coaching.fixed_examples[k].slice(0, 120)]));
-    const ok = await save();
+    let ok = await save();
     if (!ok && HAND) {
       Object.assign(state.store, before); // 保存できなかった回は積まない（もう一度押せる）
       return err.replaceChildren(saveFailed());
     }
+    // 空きが足りないときは、見立てを諦めて点数と一歩を残す
+    let dropped = false;
+    if (!ok && diagnosis) {
+      const saved = state.store.rounds.at(-1);
+      delete saved.diagnosis;
+      ok = dropped = await save();
+      if (!ok) saved.diagnosis = diagnosis;
+    }
     if (ok) clearDraft(); // 保存した回はもう開き直さない。保存できなかったら残し、開き直したときに一歩を選ぶところから続けられるように
-    showDone(ok);
+    showDone(ok, dropped);
   }));
 
   where("今週の一歩", c.coaching.step_options);
@@ -979,13 +987,15 @@ function showShortSteps(resumed = false) {
   picker.restore();
 }
 
-function showDone(saved) {
+// dropped＝空きが足りず、見立てだけ残せなかった
+function showDone(saved, dropped = false) {
   const c = state.current;
   if (isShort(c)) return showShortDone(saved);
   where("おつかれさま", c.coaching.next_questions.map((q) => q.text));
   screen(
     h("h1", {}, `${c.round} 回目、おつかれさまでした`),
     saved ? null : errorBox("このブラウザに記録を保存できませんでした（プライベートブラウズでは残りません）。"),
+    dropped ? errorBox("このブラウザの空きが足りず、今回の見立ては残せませんでした。点数と一歩は残っています。") : null,
     cheerBox([stepDecidedNote()]),
     HAND ? recordBox(c) : null,
     h("section", { class: "card" },
