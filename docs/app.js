@@ -2,7 +2,7 @@
 // 表示はすべて textContent で入れる（AIの出力や自由記述をHTMLとして解釈しない）。
 
 import {
-  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipLesson, deepForRound, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
+  AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
   makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
 } from "./core.js";
 import { INDUSTRY_OTHER_MAX, PROFILE_FIELDS, ROLE_FIELDS, TITLE_MAX, validateProfile } from "./profile.js";
@@ -64,7 +64,7 @@ function footer() {
       h("br"), "掲載の回答例はすべて架空です。");
   }
   return h("footer", {},
-    "試作版です。答えは診断のために AI（Claude）へ送られますが、サーバーには保存しません。記録はこのブラウザの中だけに残ります。",
+    "試作版です。答えは診断のために AI（Claude）へ送られますが、サーバーには保存しません。記録と途中の回の答えは、このブラウザの中だけに残ります。",
     h("br"), "掲載の回答例はすべて架空です。");
 }
 
@@ -123,22 +123,24 @@ async function save() {
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
 
 // ---------------------------------------------------------------- 途中の回（下書き）
-// ページを離れて戻っても続きから開けるよう、途中の回をこのタブ（sessionStorage）に残す。
-// 回を保存したら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
+// ページを離れて戻っても続きから開けるよう、途中の回を残す。公開バージョンは、ブラウザを閉じても続けられるよう localStorage に。
+// 手元モードはこのタブの中だけ（sessionStorage）。記録のフォルダを切り替えて使えるので、端末に残すと別のフォルダの回に混ざる。
+// 回を保存できたら消す。開くのは draftMatches が通るときだけ（保存済みの回・問いが変わった回は開かない）
 
 const draftKey = (role) => `tn.draft.${role}`;
+const draftBox = () => (HAND ? sessionStorage : localStorage); // 使えない設定のブラウザでは触るだけで失敗するので、try の中で呼ぶ
 let draft = null;
 
 function readDraft(role) {
-  try { return JSON.parse(sessionStorage.getItem(draftKey(role)) ?? "null"); } catch { return null; }
+  try { return JSON.parse(draftBox().getItem(draftKey(role)) ?? "null"); } catch { return null; }
 }
 function writeDraft() {
   if (!draft || !state.role) return;
-  try { sessionStorage.setItem(draftKey(state.role), JSON.stringify(draft)); } catch {}
+  try { draftBox().setItem(draftKey(state.role), JSON.stringify(draft)); } catch {}
 }
 function clearDraft(role = state.role) {
   draft = null;
-  try { sessionStorage.removeItem(draftKey(role)); } catch {}
+  try { draftBox().removeItem(draftKey(role)); } catch {}
 }
 
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
@@ -739,12 +741,17 @@ function showDiagnosis(resumed = false) {
     }
   }));
 
+  // 続きから開けると書くのは、この見立てを端末に残せているときだけ（手元モードはタブを閉じると消える）
+  const kept = !HAND && readDraft(state.role)?.stage === "diagnosis";
+
   where("見立てと3分コーチング", [d.lesson.check.question, d.coaching_question]);
   screen(
     resumed ? resumedNote() : null,
     h("h1", {}, `${round} 回目の見立て`),
     cheerBox(diagnosisNotes(state.store.rounds, state.current)),
-    h("section", { class: "card" }, h("h2", {}, "今の状態"), h("p", {}, d.summary), notes),
+    h("section", { class: "card" }, h("h2", {}, "今の状態"),
+      h("p", { class: "notice" }, `一歩を決めると記録に残り、ホームで読み返せます。${kept ? "途中で閉じても、続きから開けます。" : ""}`),
+      h("p", {}, d.summary), notes),
     h("section", { class: "card" },
       h("h2", {}, "今日の学び"),
       h("div", { class: "lesson" }, h("h3", { style: "margin-top:0" }, d.lesson.title), h("p", {}, d.lesson.body)),
@@ -814,8 +821,9 @@ function showSteps(resumed = false) {
     c.date = localDate();
     c.step = step.slice(0, 80);
     const lesson = clipLesson(c.diagnosis?.lesson);
+    const diagnosis = clipDiagnosis(c.diagnosis);
     const kind = typeof c.concern_kind === "string" && Object.hasOwn(CONCERN_KINDS, c.concern_kind) ? c.concern_kind : null; // 選ばなかった回は書かない
-    state.store.rounds.push({ round: c.round, date: c.date, scores, step: c.step, step_done: null, ...(lesson ? { lesson } : {}), ...(c.memos ? { memos: c.memos } : {}), ...(kind ? { concern_kind: kind } : {}) });
+    state.store.rounds.push({ round: c.round, date: c.date, scores, step: c.step, step_done: null, ...(lesson ? { lesson } : {}), ...(diagnosis ? { diagnosis } : {}), ...(c.memos ? { memos: c.memos } : {}), ...(kind ? { concern_kind: kind } : {}) });
     state.store.next_deep = c.coaching.next_questions.map(({ axis, text, because }) => ({ axis, text, because }));
     state.store.next_examples = Object.fromEntries(AXIS_KEYS.map((k) => [k, c.coaching.fixed_examples[k].slice(0, 120)]));
     const ok = await save();
@@ -823,7 +831,7 @@ function showSteps(resumed = false) {
       Object.assign(state.store, before); // 保存できなかった回は積まない（もう一度押せる）
       return err.replaceChildren(saveFailed());
     }
-    clearDraft(); // 保存した回はもう開き直さない
+    if (ok) clearDraft(); // 保存した回はもう開き直さない。保存できなかったら残し、開き直したときに一歩を選ぶところから続けられるように
     showDone(ok);
   }));
 
@@ -918,7 +926,7 @@ function showShortSteps(resumed = false) {
       state.store.rounds = before; // 保存できなかった回は積まない（もう一度押せる）
       return err.replaceChildren(saveFailed());
     }
-    clearDraft();
+    if (ok) clearDraft(); // 保存できなかったら残す（いつもの回と同じ）
     showDone(ok);
   }));
 
@@ -987,6 +995,7 @@ function growthCard(withPast = true) {
   if (!rounds.length) return null;
   const rate = stepDoneRate(rounds);
   const lessons = rounds.filter((r) => r.lesson).reverse();
+  const diagnoses = diagnosisEntries(rounds);
   const memos = memoEntries(rounds);
   const scored = scoredRounds(rounds); // グラフと点数の表は、点数のある回だけ
   const reflections = rounds.filter((r) => isShort(r)).reverse();
@@ -1005,6 +1014,11 @@ function growthCard(withPast = true) {
       h("table", {},
         h("tr", {}, h("th", {}, "回"), AXIS_KEYS.map((k) => h("th", {}, k))),
         scored.map((r) => h("tr", {}, h("td", {}, `${r.round}回目（${r.date}）`), AXIS_KEYS.map((k) => h("td", {}, r.scores[k])))))),
+    diagnoses.length ? h("h3", {}, "これまでの見立て") : null,
+    diagnoses.map((e) => h("details", { class: "learned" },
+      h("summary", {}, `${e.round}回目（${e.date}）の見立て`),
+      e.summary ? h("p", {}, e.summary) : null,
+      e.notes.map((n) => h("div", { class: "note" }, h("b", {}, n.label), n.note)))),
     lessons.length ? h("h3", {}, "これまでの学び") : null,
     lessons.map((r) => h("details", { class: "learned" }, h("summary", {}, `${r.round}回目：${r.lesson.title}`), h("p", {}, r.lesson.body))),
     memos.length ? h("h3", {}, "これまでのメモ") : null,

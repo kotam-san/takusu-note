@@ -188,7 +188,7 @@ test("記録の読み書き：はじめは空、保存すると版が進み、�
   assert.equal(fs.statSync(DATA).mode & 0o777, 0o700);
 });
 
-test("記録の保存だけは学びと振り返りが積み上がっても受け取る（2MB まで）。ほかの道は 64KB のまま", async () => {
+test("記録の保存だけは学び・見立て・振り返りが積み上がっても受け取る（3MB まで）。ほかの道は 64KB のまま", async () => {
   const sc = { A: 2, B: 2, C: 3, D: 1 };
   const rounds = Array.from({ length: 100 }, (_, i) => ({
     round: i + 1, date: "2026-10-28", scores: sc, step: "一歩".repeat(20), step_done: true,
@@ -204,8 +204,16 @@ test("記録の保存だけは学びと振り返りが積み上がっても受�
     reflection: { text: "振".repeat(2000), events: Array(5).fill("出".repeat(80)), did: Array(5).fill("や".repeat(80)), insights: Array(5).fill("気".repeat(80)) } } : r)) };
   assert.ok(Buffer.byteLength(JSON.stringify(shorts)) > 512_000);
   assert.equal((await req("/api/store/ceo", { method: "PUT", body: { version: again.version, store: shorts } })).status, 200);
+  // 100回分がすべて最大の長さ（学び・見立て・メモ・一言）
+  const axes = (v) => ({ A: v, B: v, C: v, D: v });
+  const longest = store(big.rounds.map((r) => ({ ...r, step: "一".repeat(80), step_done: false, step_reason: "time", step_note: "言".repeat(80),
+    diagnosis: { summary: "状".repeat(600), notes: axes("所".repeat(400)) },
+    memos: { fixed: axes("メ".repeat(400)), deep: Array.from({ length: 6 }, () => ({ text: "問".repeat(120), memo: "メ".repeat(400) })) } })));
+  const before = await (await req("/api/store/ceo")).json();
+  assert.equal((await req("/api/store/ceo", { method: "PUT", body: { version: before.version, store: longest } })).status, 200);
   const latest = await (await req("/api/store/ceo")).json();
-  const huge = await req("/api/store/ceo", { method: "PUT", body: { version: latest.version, store: big, pad: "あ".repeat(700_000) } });
+  assert.equal(latest.store.rounds[99].diagnosis.notes.D.length, 400);
+  const huge = await req("/api/store/ceo", { method: "PUT", body: { version: latest.version, store: big, pad: "あ".repeat(1_000_000) } });
   assert.equal(huge.status, 413);
   const fb = await req("/api/feedback", { method: "POST", body: { role: "ceo", screen: "x", text: "あ".repeat(30_000) } });
   assert.equal(fb.status, 413);

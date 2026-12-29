@@ -3,10 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipLesson, deepForRound, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
+  BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
   nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
 } from "../docs/core.js";
-import { CHEERS, CHEER_GAP_DAYS, DEEP_BY_ROUND, MEMO_FROM_ROUND, MEMO_MAX, QUESTIONS, SAMPLE } from "../docs/questions.js";
+import { AXIS_NAMES, CHEERS, CHEER_GAP_DAYS, DEEP_BY_ROUND, MEMO_FROM_ROUND, MEMO_MAX, QUESTIONS, SAMPLE } from "../docs/questions.js";
 
 const round = (n, scores, extra = {}) => ({ round: n, date: "2026-10-15", scores, step: "一歩", step_done: null, ...extra });
 
@@ -80,6 +80,64 @@ test("学び：形を確かめ、長すぎる題と本文は切ってから記�
   for (const bad of [{ title: "あ".repeat(41), body: "b" }, { title: "t", body: "あ".repeat(601) }, { title: "t" }, "学び"]) {
     assert.equal(validateStore({ ...emptyStore(), rounds: [round(1, { A: 1, B: 2, C: 3, D: 4 }, { lesson: bad })] }), null, JSON.stringify(bad));
   }
+});
+
+const NOTES = { A: "任せるの所見", B: "決まるの所見", C: "動くの所見", D: "共有の所見" };
+const aiNotes = (notes) => Object.entries(notes).map(([axis, note]) => ({ axis, note }));
+
+test("見立て：今の状態と4つの所見を、軸ごとに残す。ほかの項目（学び・コーチングの問い）は持たない", () => {
+  const d = { summary: "今の状態", axis_notes: aiNotes(NOTES), lesson: { title: "学び" }, coaching_question: "問い" };
+  assert.deepEqual(clipDiagnosis(d), { summary: "今の状態", notes: NOTES });
+});
+
+test("見立て：上限までは欠けずに残し、超えた分だけ切る", () => {
+  const just = clipDiagnosis({ summary: "あ".repeat(600), axis_notes: [{ axis: "A", note: "い".repeat(400) }] });
+  assert.equal(just.summary.length, 600);
+  assert.equal(just.notes.A.length, 400);
+  const over = clipDiagnosis({ summary: "あ".repeat(601), axis_notes: [{ axis: "A", note: "い".repeat(401) }] });
+  assert.equal(over.summary.length, 600);
+  assert.equal(over.notes.A.length, 400);
+});
+
+test("見立て：軸が重なれば画面と同じく最初の1つ、足りない軸・知らない軸・文でない所見は持たない", () => {
+  const d = { summary: "今の状態", axis_notes: [{ axis: "A", note: "先" }, { axis: "A", note: "後" }, { axis: "B", note: 3 }, { axis: "Z", note: "知らない軸" }, null] };
+  assert.deepEqual(clipDiagnosis(d), { summary: "今の状態", notes: { A: "先" } });
+  assert.deepEqual(clipDiagnosis({ axis_notes: [{ axis: "C", note: "所見だけ" }] }), { summary: "", notes: { C: "所見だけ" } });
+});
+
+test("見立て：文が1つも無ければ null", () => {
+  for (const d of [null, undefined, "見立て", {}, { summary: "" }, { summary: 1, axis_notes: "所見" }, { summary: "  ", axis_notes: [{ axis: "A", note: " " }] }]) {
+    assert.equal(clipDiagnosis(d), null, JSON.stringify(d));
+  }
+});
+
+test("記録の検証：見立ては無くても通り（古い記録）、形の違うもの・長すぎるもの・ショート回に付いたものは通さない", () => {
+  const S = { A: 1, B: 2, C: 3, D: 4 };
+  const check = (r) => validateStore({ ...emptyStore(), rounds: [round(1, S), r] });
+  assert.ok(check(round(2, S)));
+  assert.ok(check(round(2, S, { diagnosis: { summary: "今の状態", notes: NOTES } })));
+  assert.ok(check(round(2, S, { diagnosis: { summary: "", notes: { C: "所見だけ" } } })));
+  const bads = ["見立て", null, [], {}, { summary: "今の状態" }, { summary: 1, notes: {} }, { summary: "あ".repeat(601), notes: {} },
+    { summary: "今の状態", notes: { A: "い".repeat(401) } }, { summary: "今の状態", notes: { A: 1 } }, { summary: "今の状態", notes: { Z: "知らない軸" } }, { summary: "今の状態", notes: ["所見"] }];
+  for (const diagnosis of bads) assert.equal(check(round(2, S, { diagnosis })), null, JSON.stringify(diagnosis));
+  const reflection = { text: "振り返り", events: [], did: [], insights: [] };
+  const short = { round: 2, date: "2026-10-22", kind: "short", step: "一歩", step_done: null, reflection };
+  assert.ok(check(short));
+  assert.equal(check({ ...short, diagnosis: { summary: "今の状態", notes: NOTES } }), null);
+});
+
+test("これまでの見立て：新しい回が先。見立ての無い回（古い記録・ショート回）は含めない。所見は A〜D の順", () => {
+  const S = { A: 1, B: 2, C: 3, D: 4 };
+  const rounds = [
+    round(1, S),
+    round(2, S, { diagnosis: { summary: "2回目の状態", notes: { D: "共有", A: "任せる" } } }),
+    { round: 3, date: "2026-10-29", kind: "short", step: "一歩", step_done: null, reflection: { text: "", events: [], did: [], insights: [] } },
+    round(4, S, { date: "2026-11-05", diagnosis: { summary: "4回目の状態", notes: NOTES } }),
+  ];
+  const got = diagnosisEntries(rounds);
+  assert.deepEqual(got.map((e) => [e.round, e.date, e.summary]), [[4, "2026-11-05", "4回目の状態"], [2, "2026-10-15", "2回目の状態"]]);
+  assert.deepEqual(got[1].notes, [{ label: AXIS_NAMES.A, note: "任せる" }, { label: AXIS_NAMES.D, note: "共有" }]);
+  assert.deepEqual(diagnosisEntries([round(1, S)]), []);
 });
 
 test("途中の回：次の回で同じ深掘りのときだけ開き直す（保存済みの回・問いが変わった回・壊れた下書きは開かない）", () => {
@@ -450,11 +508,11 @@ test("これまでのメモ：新しい回が先。1つの回の中は、推移�
 
 // ---------------------------------------------------------------- 記録のバックアップ
 
-test("バックアップ：書き出して読み込むと、記録（点数・一歩・メモ・学び・プロフィール）がそのまま戻る", () => {
+test("バックアップ：書き出して読み込むと、記録（点数・一歩・メモ・学び・見立て・プロフィール）がそのまま戻る", () => {
   const store = {
     ...emptyStore(),
     rounds: [
-      round(1, { A: 1, B: 2, C: 3, D: 4 }, { lesson: { title: "学び", body: "本文" } }),
+      round(1, { A: 1, B: 2, C: 3, D: 4 }, { lesson: { title: "学び", body: "本文" }, diagnosis: { summary: "今の状態", notes: NOTES } }),
       round(2, { A: 2, B: 2, C: 2, D: 2 }, { step_done: false, step_reason: "time", step_note: "忙しかった", memos: { fixed: { A: "メモ" }, deep: [{ text: "問い", memo: "深掘りのメモ" }] } }),
     ],
     next_deep: [{ axis: "A", text: "次の問い", because: "理由" }],
@@ -484,6 +542,21 @@ test("バックアップ：読み込めないファイルは、理由を分け�
   assert.deepEqual(err("x".repeat(BACKUP_MAX_CHARS + 1)), { error: "size" });
   assert.deepEqual(err(undefined), { error: "size" });
   assert.ok(err(JSON.stringify(good)).store); // 元のファイルは読める
+});
+
+test("バックアップ：100回分がすべて最大の長さでも、書き出したファイルを読み込める", () => {
+  const q = (n) => '"'.repeat(n); // 引用符は、ファイルの中で2文字になる
+  const axes = (v) => ({ A: v, B: v, C: v, D: v });
+  const rounds = Array.from({ length: 100 }, (_, i) => round(i + 1, axes(3), {
+    step: q(80), step_done: false, step_reason: "time", step_note: q(80),
+    lesson: { title: q(40), body: q(600) }, diagnosis: { summary: q(600), notes: axes(q(400)) },
+    memos: { fixed: axes(q(MEMO_MAX)), deep: Array.from({ length: 6 }, () => ({ text: q(120), memo: q(MEMO_MAX) })) },
+  }));
+  const store = { ...emptyStore(), rounds };
+  assert.ok(validateStore(store));
+  const back = readBackup(JSON.stringify(makeBackup("ceo", store), null, 1), "ceo"); // 画面の書き出しと同じ形
+  assert.equal(back.error, undefined);
+  assert.equal(back.store.rounds.length, 100);
 });
 
 test("バックアップ：読み込んだ記録に、余計な項目は入らない（形を確かめた記録だけを返す）", () => {

@@ -7,6 +7,9 @@ export const AXIS_KEYS = ["A", "B", "C", "D"];
 export const STORE_VERSION = 1;
 export const LESSON_TITLE_MAX = 40;
 export const LESSON_BODY_MAX = 600;
+// 見立て（今の状態と、軸ごとの所見）。画面に出したものを欠けずに残せる長さ（今の状態は、中継が3分コーチングで受け取る上限と同じ）
+export const DIAGNOSIS_SUMMARY_MAX = 600;
+export const DIAGNOSIS_NOTE_MAX = 400;
 // 振り返りだけの回（ショート回）：本人が書いた文と、AI が整理した出来事・やったこと・気づき
 export const REFLECT_TEXT_MAX = 2000;
 export const REFLECT_ITEM_MAX = 80;
@@ -36,6 +39,7 @@ export function validateStore(data) {
     if (!isStr(r.step ?? "", 80)) return null;
     if (![true, false, null, undefined].includes(r.step_done)) return null;
     if (r.lesson != null && !(isStr(r.lesson?.title, LESSON_TITLE_MAX) && isStr(r.lesson?.body, LESSON_BODY_MAX))) return null;
+    if (r.diagnosis !== undefined && (isShort(r) || !validDiagnosis(r.diagnosis))) return null; // 無い古い記録も通す
     if (!validMiss(r)) return null;
     if (r.concern_kind != null && !isConcernKind(r.concern_kind)) return null; // null は無いのと同じ
     if (!validMemos(r.memos)) return null;
@@ -140,6 +144,37 @@ export function emptyStore() {
 export function clipLesson(lesson) {
   if (!lesson || typeof lesson.title !== "string" || typeof lesson.body !== "string") return null;
   return { title: lesson.title.slice(0, LESSON_TITLE_MAX), body: lesson.body.slice(0, LESSON_BODY_MAX) };
+}
+
+// その回の見立てを記録に残す形にする。{ summary, notes: { A: 文, … } }。画面と同じく、軸ごとに最初の所見を使う。
+// 文が1つも無ければ null（見立ての無い回として残す）
+export function clipDiagnosis(d) {
+  const text = (v, max) => (typeof v === "string" && v.trim() !== "" ? v.slice(0, max) : "");
+  const list = Array.isArray(d?.axis_notes) ? d.axis_notes : [];
+  const summary = text(d?.summary, DIAGNOSIS_SUMMARY_MAX);
+  const notes = Object.fromEntries(AXIS_KEYS
+    .map((k) => [k, text(list.find((n) => n?.axis === k)?.note, DIAGNOSIS_NOTE_MAX)])
+    .filter(([, note]) => note));
+  return summary || Object.keys(notes).length ? { summary, notes } : null;
+}
+
+function validDiagnosis(d) {
+  if (!d || typeof d !== "object" || !isStr(d.summary, DIAGNOSIS_SUMMARY_MAX)) return false;
+  if (!d.notes || typeof d.notes !== "object" || Array.isArray(d.notes)) return false;
+  return Object.entries(d.notes).every(([k, note]) => AXIS_KEYS.includes(k) && isStr(note, DIAGNOSIS_NOTE_MAX));
+}
+
+// これまでの見立てを、読み返す形にする。新しい回が先。所見は A〜D の順。見立ての無い回は含めない
+export function diagnosisEntries(rounds) {
+  return rounds
+    .filter((r) => r.diagnosis)
+    .map((r) => ({
+      round: r.round,
+      date: r.date,
+      summary: r.diagnosis.summary,
+      notes: AXIS_KEYS.filter((k) => r.diagnosis.notes[k]).map((k) => ({ label: AXIS_NAMES[k], note: r.diagnosis.notes[k] })),
+    }))
+    .reverse();
 }
 
 // 今日の学びの確かめ（正解の無い問い）で、選んだ選択肢に続けて考える問い。判定はしない。
@@ -349,7 +384,7 @@ export function sampleAnswers(sample, deepCount, round, base = emptyAnswers()) {
 // ファイルには、答え・メモ・プロフィールなど記録の全部が入る。読み込むときは、託すノートのものか・今の立場のものか・記録の形か、を確かめる
 
 export const BACKUP_APP = "takusu-note";
-export const BACKUP_MAX_CHARS = 1_000_000; // 記録は100回分でも、これよりずっと小さい
+export const BACKUP_MAX_CHARS = 2_000_000; // 100回分がすべて最大の長さでも収まる（いちばん大きくて約163万字）
 
 export function makeBackup(role, store, now = new Date()) {
   return { app: BACKUP_APP, version: STORE_VERSION, role, exported_on: localDate(now), store };
