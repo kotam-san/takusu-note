@@ -536,7 +536,8 @@ function showQuiz(resumed = false) {
   const startNotes = resumed ? [] : roundStartNotes(state.store.rounds); // 回の最初の問いに、一度だけ出す一言
   const examples = state.store.next_examples ?? q.examples;
   const adaptive = Boolean(state.store.next_deep);
-  let nudge = resumed ? null : outsideNudgeCard(round, () => { nudge = null; });
+  // 途中から再開したときも出す（何週間か空けて続きを開くことがある。出した合図は nudgeToShow が除く）
+  let nudge = outsideNudgeCard(round, () => { nudge = null; });
 
   // 1問ずつの順番。最後に「ひとこと／引っかかり」の画面が付く
   const steps = quizOrder(deepList.length).map((step) => step.type === "fixed"
@@ -693,7 +694,7 @@ function showQuiz(resumed = false) {
 
   if (resumed) answers = answersFromQuiz(draft.quiz, deepList.length, round, answers);
   else capture();
-  render(firstOpenStep(answers, deepList.length), null, resumed ? resumedNote() : null);
+  render(firstOpenStep(answers, deepList.length), null, resumed ? h("div", {}, resumedNote(), nudge) : null);
 }
 
 // 一人で回りにくくなった合図が出ていれば、コーチ（いなければ話せる相手）に話すことを勧めるカード。
@@ -899,7 +900,7 @@ function showReflect(resumed = false) {
   showLeft();
   const err = h("div");
   // 一人で回りにくくなった合図は、いつもの回と同じく回の最初に出す（気力の落ちた人ほど、こちらを選びやすいため）
-  const nudge = resumed ? null : outsideNudgeCard(round, () => {});
+  const nudge = outsideNudgeCard(round, () => {});
 
   const send = h("button", { class: "primary" }, "整理する");
   send.addEventListener("click", () => busy(send, "AIが読んでいます…（15秒ほど）", async () => {
