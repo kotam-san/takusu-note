@@ -97,6 +97,24 @@ test("3分コーチング：一歩の候補が4つ返っても、空でない先
   assert.ok(r.out instanceof OutputError);
 });
 
+test("診断：コーチの問いへの答えの候補が4つ返っても、空でない先頭の3つに切って通す。足りなければ通さない（#59）", async () => {
+  const body = { role: "ceo", round: 1, fixed, deep: [], profile };
+  const run = async (coaching_choices) => {
+    const { handlers, counted } = setup({ ...OUT.diagnose, coaching_choices });
+    return { out: await handlers["/api/diagnose"](body), counted };
+  };
+  const r = await run(["a", "b", "c", "d"]);
+  assert.deepEqual(r.out, { ...OUT.diagnose, coaching_choices: ["a", "b", "c"] }); // ほかの欄は変えない
+  assert.deepEqual(r.counted, ["rounds_started"]);
+  assert.deepEqual((await run(["a", " ", "b", "c", "d"])).out.coaching_choices, ["a", "b", "c"]);
+  assert.deepEqual((await run(["a", "b"])).out.coaching_choices, ["a", "b"]);
+  for (const bad of [["a"], ["a", " "], [], null]) {
+    const { handlers, counted } = setup({ ...OUT.diagnose, coaching_choices: bad });
+    await assert.rejects(handlers["/api/diagnose"](body), OutputError);
+    assert.deepEqual(counted, []);
+  }
+});
+
 test("入力が違えば InputError で、AI を呼ばない", async () => {
   const { handlers, sent } = setup(OUT.start);
   await assert.rejects(handlers["/api/start"]({ role: "ceo", profile: { employees: "x" } }), InputError);

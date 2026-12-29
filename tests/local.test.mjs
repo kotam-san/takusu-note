@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { COACH_SCHEMA } from "../worker/src/prompts.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 18769;
@@ -122,6 +123,32 @@ test("4つの道が通り、claude には何も読み書きさせない引数で
   }
   assert.match(log[0].stdin, /固有の悩みQ7/); // 本文は標準入力で渡す（引数に載せない）
   assert.ok(!log[0].args.some((a) => a.includes("固有の悩みQ7")));
+});
+
+test("見立ては、2段の入れ子を平らにして claude に頼み、画面には元の形で返す（#59）", async () => {
+  setMode("ok");
+  fs.rmSync(LOG, { force: true });
+  const res = await req("/api/diagnose", { method: "POST", body: { role: "ceo", round: 1, fixed, deep: [], profile } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    summary: "見立て", axis_notes: ["A", "B", "C", "D"].map((axis) => ({ axis, note: "メモ" })),
+    lesson: { axis: "A", title: "学び", body: "本文", check: { question: "どれに近いですか", choices: ["1", "2", "3"], follow_ups: ["続き1", "続き2", "続き3"] } },
+    coaching_question: "コーチの問い", coaching_choices: ["候補1", "候補2"],
+  });
+  const schemaOf = ({ args }) => JSON.parse(args[args.indexOf("--json-schema") + 1]);
+  const flat = schemaOf(calls()[0]);
+  const names = [
+    "summary", "axis_notes", "lesson_axis", "lesson_title", "lesson_body",
+    "lesson_check_question", "lesson_check_choices", "lesson_check_follow_ups", "coaching_question", "coaching_choices",
+  ];
+  assert.deepEqual(Object.keys(flat.properties), names);
+  assert.deepEqual(flat.required, names);
+  assert.equal(flat.additionalProperties, false);
+  assert.deepEqual(flat.properties.lesson_axis.enum, ["A", "B", "C", "D"]);
+
+  // 1段の入れ子（問いの例など）は壊れていないので、そのまま頼む
+  await req("/api/coach", { method: "POST", body: { role: "ceo", question: "q", reply: "r", fixed } });
+  assert.deepEqual(schemaOf(calls()[1]), COACH_SCHEMA);
 });
 
 test("入力が違えば 400 で、AI は呼ばない", async () => {
