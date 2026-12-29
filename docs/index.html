@@ -105,9 +105,15 @@ details.learned p + .note{margin-top:10px}
 .memos li:first-child{border-top:0}
 .memos b{display:block;font-size:13px;color:var(--sub);font-weight:600}
 .memo-text{display:block;white-space:pre-wrap}
-table{width:100%;border-collapse:collapse;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
 th,td{border-top:1px solid var(--line);padding:6px 4px;text-align:center}
+/* 列の幅は、幅375の画面で軸の名前が言葉の切れ目で折り返せる割合 */
+th{font-size:12px;line-height:1.5;color:var(--sub);overflow-wrap:anywhere;padding:6px 2px;width:17.5%}
+th:first-child{width:26%;padding-left:4px}
+th:nth-child(3){width:22%}
 th:first-child,td:first-child{text-align:left}
+td:first-child{padding-right:0}
+td small{display:block;font-size:12px;line-height:1.5;color:var(--sub);overflow-wrap:anywhere}
 input.text-in{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card);color:var(--ink);width:12em}
 footer{color:var(--muted);font-size:12px;margin-top:40px}
 [hidden]{display:none !important}
@@ -120,8 +126,8 @@ footer{color:var(--muted);font-size:12px;margin-top:40px}
 <!-- JS は版つきの URL で読む（更新のとき、新旧の JS が混ざらないように）。版は node scripts/stamp-version.mjs で更新する。
      import map に対応しない古いブラウザでは、版なしの読み込みで今まで通り動く -->
 <script type="importmap">
-{"imports":{"./core.js":"./core.js?v=4f83a748","./profile.js":"./profile.js?v=4f83a748","./questions.js":"./questions.js?v=4f83a748"}}
+{"imports":{"./core.js":"./core.js?v=bab07c84","./profile.js":"./profile.js?v=bab07c84","./questions.js":"./questions.js?v=bab07c84"}}
 </script>
-<script type="module" src="./app.js?v=4f83a748"></script>
+<script type="module" src="./app.js?v=bab07c84"></script>
 </body>
 </html>

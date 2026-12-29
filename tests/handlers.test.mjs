@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InputError, OutputError, makeHandlers } from "../worker/src/handlers.js";
 import { COACH_SCHEMA, DIAGNOSE_SCHEMA, REFLECT_SCHEMA, START_SCHEMA, coachSystem, diagnoseSystem, reflectSystem, startSystem } from "../worker/src/prompts.js";
+import { AXIS_NAMES } from "../docs/questions.js";
 
 const qs = ["A", "A", "B", "B", "C", "D"].map((axis) => ({ axis, text: "q", because: "b" }));
 const qs3 = ["A", "B", "C"].map((axis) => ({ axis, text: "q", because: "b" })); // 1回目は深掘り3問
@@ -271,4 +272,37 @@ test("指示：学びは言い切らず、確かめは正解の無い問い。�
     assert.doesNotMatch(d, /answer_index|理解を確かめる/);
     for (const s of [coachSystem(role), reflectSystem(role)]) assert.match(s, /あくまで提案/);
   }
+});
+
+test("指示：軸は画面と同じ名前で伝え、相手が読む文に記号を出さないよう頼む（4つの道すべて）", () => {
+  for (const system of [startSystem, diagnoseSystem, coachSystem, reflectSystem]) {
+    for (const role of ["ceo", "leader"]) {
+      const s = system(role);
+      for (const [k, name] of Object.entries(AXIS_NAMES)) assert.ok(s.includes(`- ${k}「${name}」`), `${system.name} ${k}`);
+      assert.match(s, /相手の画面に、A〜D の記号は出ていない/, system.name);
+    }
+  }
+});
+
+test("AI に渡す点数：これまでの記録・4問・深掘りは、記号と等号でなく軸の名前と「点」で書く（AI が真似るため）", async () => {
+  const plain = Object.fromEntries(["A", "B", "C", "D"].map((k, i) => [k, { text: `推移の文${i + 1}`, score: i + 1 }]));
+  const history = [{ round: 1, date: "2026-10-28", scores: { A: 2, B: 1, C: 4, D: 3 }, step: "朝会を任せる", step_done: true }];
+  const past = "任せる・任される 2点、社長がいなくても決まるか 1点、言われる前に動くか 4点、数字と方向の共有 3点";
+
+  const d = setup(OUT.diagnose);
+  await d.handlers["/api/diagnose"]({ role: "ceo", round: 2, fixed: plain, deep: [{ axis: "B", text: "深掘りの文", score: 3 }], history });
+  assert.ok(d.sent[0].content.includes(past));
+  assert.ok(d.sent[0].content.includes("- 任せる・任される：推移の文1 → 1点"));
+  assert.ok(d.sent[0].content.includes("- 社長がいなくても決まるか：深掘りの文 → 3点"));
+  assert.doesNotMatch(d.sent[0].content, /[A-D]|=/);
+
+  const c = setup(OUT.coach);
+  await c.handlers["/api/coach"]({ role: "ceo", question: "問い", reply: "答え", fixed: plain, history });
+  assert.ok(c.sent[0].content.includes(past));
+  assert.ok(c.sent[0].content.includes("- D「数字と方向の共有」：推移の文4 → 4点")); // 例を軸ごとに返してもらうので、ここだけ記号も添える
+  assert.doesNotMatch(c.sent[0].content, /=/);
+
+  const r = setup(OUT.reflect);
+  await r.handlers["/api/reflect"]({ role: "ceo", round: 2, text: "やったこと", history });
+  assert.ok(r.sent[0].content.includes(past));
 });
