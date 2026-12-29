@@ -202,6 +202,14 @@ export function draftMatches(draft, rounds, deepTexts) {
   return true;
 }
 
+// 2つの記録が同じか（端末にある記録と、画面で使っている記録を比べる）。どちらかが読めなければ false。
+// 相談を勧めるカードを出した印（outside_nudge）は、途中の回の続きに関わらないので比べない
+export function sameStore(a, b) {
+  if (!a || !b) return false;
+  const body = ({ outside_nudge: _, ...rest }) => JSON.stringify(rest);
+  return body(a) === body(b);
+}
+
 // ---------------------------------------------------------------- 回ごとの深掘りの数
 
 // N 回目に出す深掘りの問い。list（AI が作った6問など）から DEEP_BY_ROUND[N-1] 問を選ぶ。

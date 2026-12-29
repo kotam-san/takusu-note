@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
-  nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
+  nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
 } from "../docs/core.js";
 import { AXIS_NAMES, CHEERS, CHEER_GAP_DAYS, DEEP_BY_ROUND, MEMO_FROM_ROUND, MEMO_MAX, QUESTIONS, SAMPLE } from "../docs/questions.js";
 
@@ -507,6 +507,16 @@ test("これまでのメモ：新しい回が先。1つの回の中は、推移�
 });
 
 // ---------------------------------------------------------------- 記録のバックアップ
+
+test("記録が同じか：中身が1つでも違えば違う。相談を勧めるカードの印だけは比べない", () => {
+  const base = () => ({ ...emptyStore(), rounds: [{ round: 1, date: "2026-12-29", scores: { A: 1, B: 2, C: 3, D: 4 }, step: "試す", step_done: null }] });
+  assert.equal(sameStore(base(), JSON.parse(JSON.stringify(base()))), true);
+  assert.equal(sameStore(base(), { ...base(), rounds: [{ ...base().rounds[0], step_done: true }] }), false);
+  assert.equal(sameStore(base(), { ...base(), next_deep: [{ axis: "A", text: "架空の問い" }] }), false);
+  const { outside_nudge: _, ...old } = base(); // 印の項目が無い古い記録
+  assert.equal(sameStore(old, { ...old, outside_nudge: { round: 2, kinds: ["gap"] } }), true);
+  assert.equal(sameStore(null, base()), false); // 端末の記録が読めないとき
+});
 
 test("バックアップ：書き出して読み込むと、記録（点数・一歩・メモ・学び・見立て・プロフィール）がそのまま戻る", () => {
   const store = {

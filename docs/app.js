@@ -3,7 +3,7 @@
 
 import {
   AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
-  makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
+  makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
 } from "./core.js";
 import { INDUSTRY_OTHER_MAX, PROFILE_FIELDS, ROLE_FIELDS, TITLE_MAX, validateProfile } from "./profile.js";
 import {
@@ -83,6 +83,16 @@ const key = (role) => `tn.v1.${role}`;
 let storeVersion = 0; // 手元モード：古い画面からの上書きを入口が断るための番号
 let saveError = "";
 
+// 公開バージョンで、端末にある記録。無ければ空の記録、読めなければ null
+function deviceStore(role) {
+  try {
+    const raw = localStorage.getItem(key(role));
+    return raw ? validateStore(JSON.parse(raw)) : emptyStore();
+  } catch {
+    return null;
+  }
+}
+
 async function load(role) {
   if (HAND) {
     const data = await local("GET", `/api/store/${role}`);
@@ -90,15 +100,8 @@ async function load(role) {
     if (data.broken) return { store: emptyStore(), broken: true };
     return { store: data.store ?? emptyStore(), broken: false };
   }
-  storeSaved = true; // 端末の記録を読み直すので、画面と端末はそろう
-  try {
-    const raw = localStorage.getItem(key(role));
-    if (!raw) return { store: emptyStore(), broken: false };
-    const data = validateStore(JSON.parse(raw));
-    return data ? { store: data, broken: false } : { store: emptyStore(), broken: true };
-  } catch {
-    return { store: emptyStore(), broken: true };
-  }
+  const store = deviceStore(role);
+  return { store: store ?? emptyStore(), broken: !store };
 }
 
 async function save() {
@@ -115,11 +118,10 @@ async function save() {
   }
   try {
     localStorage.setItem(key(state.role), JSON.stringify(state.store));
-    storeSaved = true;
+    return true;
   } catch {
-    storeSaved = false;
+    return false;
   }
-  return storeSaved;
 }
 
 const saveFailed = () => errorBox(saveError || "記録を保存できませんでした。");
@@ -134,16 +136,17 @@ const draftKey = (role) => `tn.draft.${role}`;
 // 使えない設定のブラウザでは触るだけで失敗するので、try の中で呼ぶ
 const draftBoxes = () => (HAND ? [sessionStorage] : [localStorage, sessionStorage]);
 let draft = null;
-// 公開バージョンで、画面の記録が端末に保存できているか。できていない間は下書きを書かない。開き直すと記録が前に戻り、
-// 続きが合わなくなるため（前に残した、保存できなかった回の下書きも上書きしない）
-let storeSaved = true;
+// 画面の記録が、端末にあるものと同じか。違う間（保存に失敗したあと）は下書きを書かない。開き直すと記録が前に戻り、
+// 続きが合わなくなるため（前に残した、保存できなかった回の下書きも上書きしない）。
+// 手元モードは、保存に失敗したら画面の記録を戻すので、いつも同じ
+const storeOnDevice = () => HAND || sameStore(deviceStore(state.role), state.store);
 
 function readDraft(role) {
   try { return JSON.parse(draftBoxes().map((box) => box.getItem(draftKey(role))).find((v) => v != null) ?? "null"); } catch { return null; }
 }
 // 残せたら true
 function writeDraft() {
-  if (!draft || !state.role || !storeSaved) return false;
+  if (!draft || !state.role || !storeOnDevice()) return false;
   try { draftBoxes()[0].setItem(draftKey(state.role), JSON.stringify(draft)); return true; } catch { return false; }
 }
 function clearDraft(role = state.role) {
@@ -153,12 +156,13 @@ function clearDraft(role = state.role) {
 
 // 今の回の深掘りの問い（回答画面と、下書きが合うかの判定で同じものを使う）
 // 今の回に出す深掘りの問い。回を重ねるごとに増える（deepForRound）
-const quizDeep = () => deepForRound(state.store.next_deep ?? QUESTIONS[state.role].deep, state.store.rounds.length + 1);
+const quizDeep = (role = state.role, store = state.store) => deepForRound(store.next_deep ?? QUESTIONS[role].deep, store.rounds.length + 1);
 
 // 下書きのいちばん先まで進んだ画面を開き直す。開けなければ捨ててホームへ
 function resumeDraft(saved) {
   try {
     draft = saved;
+    if (!HAND && writeDraft()) sessionStorage.removeItem(draftKey(state.role)); // 前の版がこのタブに残した途中の回は、端末へ移す
     if (saved.kind === "short") {
       state.current = saved.current ?? null;
       if (saved.stage === "short_steps") showShortSteps(true);
@@ -186,7 +190,7 @@ function resumedNote() {
 // 途中の回をやめて、ホーム（はじめての回ならはじめの画面）へ戻る。入力と AI の返事は下書きに残り、
 // 次に開くと続きから始められる。何も答えていないときは残さない
 function leaveRound(untouched = false) {
-  if (untouched && storeSaved) clearDraft(); // 保存できていない間に残っているのは、前の回の下書きなので消さない
+  if (untouched && storeOnDevice()) clearDraft(); // 保存できていない間に残っているのは、前の回の下書きなので消さない
   state.current = null;
   if (state.store.rounds.length) showHome();
   else showStart();
@@ -197,10 +201,10 @@ function leaveButton(isUntouched = () => false) {
     h("button", { class: "quiet", onclick: () => leaveRound(isUntouched()) }, state.store.rounds.length ? "ホームへ戻る" : "はじめに戻る"));
 }
 
-// 続きがある途中の回（ホームのボタンの文と、開く先の判定で同じものを使う）
-const resumableDraft = () => {
-  const saved = readDraft(state.role);
-  return draftMatches(saved, state.store.rounds, quizDeep().map((d) => d.text)) ? saved : null;
+// 続きがある途中の回（はじめの画面の印・ホームのボタンの文・開く先の判定で同じものを使う）
+const resumableDraft = (role = state.role, store = state.store) => {
+  const saved = readDraft(role);
+  return store && draftMatches(saved, store.rounds, quizDeep(role, store).map((d) => d.text)) ? saved : null;
 };
 
 // AI に渡すこれまでの記録（直近12回）と前回の一歩。ショート回は点数の代わりに気づきを1つ添える
@@ -272,10 +276,11 @@ function showStart() {
   state = { role: null, store: null, current: null };
   draft = null;
   where("はじめ");
-  // 途中の回がある立場には印をつける（押すと続きから開く）
+  // 途中の回がある立場には印をつける（押すと続きから開く）。手元モードの記録は、立場を選ぶまで読まない
+  const hasDraft = (role) => (HAND ? readDraft(role) : resumableDraft(role, deviceStore(role)));
   const roleButton = (role, desc) =>
     h("button", { onclick: () => chooseRole(role) }, h("b", {}, ROLE_NAME[role]), desc,
-      readDraft(role) ? h("span", { class: "resume" }, "途中の回があります") : null);
+      hasDraft(role) ? h("span", { class: "resume" }, "途中の回があります") : null);
 
   screen(
     h("h1", {}, "託すノート"),
@@ -311,8 +316,8 @@ async function chooseRole(role) {
     screen(errorBox(HAND ? "記録のファイルが読めませんでした。新しく始めます。" : "このブラウザの記録が読めませんでした。新しく始めます。"), again, err);
     return;
   }
-  const saved = readDraft(role);
-  if (draftMatches(saved, store.rounds, quizDeep().map((d) => d.text)) && resumeDraft(saved)) return;
+  const saved = resumableDraft();
+  if (saved && resumeDraft(saved)) return;
   clearDraft(role);
   showHome();
 }
