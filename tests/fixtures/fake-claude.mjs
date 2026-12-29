@@ -12,12 +12,20 @@ process.stdin.on("end", () => {
   const qs = ["A", "A", "B", "B", "C", "D"].map((axis) => ({ axis, text: `問い${axis}`, because: "理由" }));
   const qs3 = ["A", "B", "C"].map((axis) => ({ axis, text: `問い${axis}`, because: "理由" })); // 1回目は3問
   const ex = { A: "例a", B: "例b", C: "例c", D: "例d" };
+  // 本物の claude -p は、入れ子の中で長い文を書いたあと、もう一段の入れ子へ移るところで答えの JSON を壊すことがある（#59）。
+  // 2段の入れ子で頼まれたら、そのときと同じ終わり方をする
+  const objects = (s) => Object.values(s.properties).filter((v) => v.type === "object");
+  if (objects(schema).some((v) => objects(v).length)) {
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "error_max_structured_output_retries", is_error: true }));
+    return process.exit(1);
+  }
   const out = schema.required.includes("organized")
     ? { organized: { events: ["出来事"], did: ["やったこと"], insights: ["気づき"] }, reply: "受け止め", step_options: ["一歩1", "一歩2", "一歩3"] }
     : schema.required.includes("coaching_choices")
     ? {
       summary: "見立て", axis_notes: ["A", "B", "C", "D"].map((axis) => ({ axis, note: "メモ" })),
-      lesson: { axis: "A", title: "学び", body: "本文", check: { question: "どれに近いですか", choices: ["1", "2", "3"], follow_ups: ["続き1", "続き2", "続き3"] } },
+      lesson_axis: "A", lesson_title: "学び", lesson_body: "本文",
+      lesson_check_question: "どれに近いですか", lesson_check_choices: ["1", "2", "3"], lesson_check_follow_ups: ["続き1", "続き2", "続き3"],
       coaching_question: "コーチの問い", coaching_choices: ["候補1", "候補2"],
     }
     : schema.required.includes("step_options")

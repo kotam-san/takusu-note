@@ -119,12 +119,38 @@ export function claudeArgs(system, schema) {
   ];
 }
 
+// claude -p は、入れ子の中で長い文を書いたあと、もう一段の入れ子へ移るところで答えの JSON を壊すことがある
+// （見立ての lesson.body から lesson.check へ。やり直しても同じ所で壊れる・#59）。
+// 2段の入れ子があるものだけ、平らな名前（lesson_check_question など）で頼み、受け取ってから元の形に戻す
+const nested = (s) => s.type === "object" && Object.values(s.properties).some((v) => v.type === "object");
+const isDeep = (schema) => Object.values(schema.properties).some(nested);
+
+function flattenSchema(schema) {
+  const properties = {};
+  const required = [];
+  const walk = (s, prefix) => {
+    for (const [k, v] of Object.entries(s.properties)) {
+      if (v.type === "object") { walk(v, `${prefix}${k}_`); continue; }
+      properties[prefix + k] = v;
+      if (s.required.includes(k)) required.push(prefix + k);
+    }
+  };
+  walk(schema, "");
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+function unflatten(schema, flat, prefix = "") {
+  return Object.fromEntries(Object.entries(schema.properties).map(([k, v]) =>
+    [k, v.type === "object" ? unflatten(v, flat, `${prefix}${k}_`) : flat[prefix + k]]));
+}
+
 // AI の呼び出しは1本ずつ。画面が切れたら signal で止める
 let aiQueue = Promise.resolve();
 function callClaude(system, content, schema, signal) {
-  const run = aiQueue.then(() => runClaude(system, content, schema, signal));
+  const deep = isDeep(schema);
+  const run = aiQueue.then(() => runClaude(system, content, deep ? flattenSchema(schema) : schema, signal));
   aiQueue = run.catch(() => {});
-  return run;
+  return deep ? run.then((flat) => unflatten(schema, flat)) : run;
 }
 
 function runClaude(system, content, schema, signal) {
