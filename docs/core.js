@@ -39,7 +39,7 @@ export function validateStore(data) {
     if (!isStr(r.step ?? "", 80)) return null;
     if (![true, false, null, undefined].includes(r.step_done)) return null;
     if (r.lesson != null && !(isStr(r.lesson?.title, LESSON_TITLE_MAX) && isStr(r.lesson?.body, LESSON_BODY_MAX))) return null;
-    if (r.diagnosis !== undefined && (isShort(r) || !validDiagnosis(r.diagnosis))) return null; // 無い古い記録も通す
+    if (r.diagnosis != null && (isShort(r) || !validDiagnosis(r.diagnosis))) return null; // 無い古い記録も通す。null は無いのと同じ
     if (!validMiss(r)) return null;
     if (r.concern_kind != null && !isConcernKind(r.concern_kind)) return null; // null は無いのと同じ
     if (!validMemos(r.memos)) return null;
@@ -581,6 +581,12 @@ export function nudgeToShow(signals, last, round) {
   return signals.filter((s) => (s.kind === "gap"
     ? !(last.round === round && last.kinds.includes("gap"))
     : !(last.kinds.includes(s.kind) && round - last.round < NUDGE_STREAK)));
+}
+
+// 出した合図の印。同じ回で出したものは積み重ねる（途中の回を開き直すたびに、交互に出さないように）
+export function nudgeShown(last, round, signals) {
+  const before = last?.round === round ? last.kinds : [];
+  return { round, kinds: [...new Set([...before, ...signals.map((s) => s.kind)])] };
 }
 
 export function nudgeLines(signals) {

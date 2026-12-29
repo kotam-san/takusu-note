@@ -3,7 +3,7 @@
 
 import {
   AXIS_KEYS, BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, NUDGE_BODY, NUDGE_TITLE, answersFromQuiz, answersToQuiz, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, draftShelf, emptyAnswers, emptyStore, firstOpenStep, homeNotes, lastMemo, localDate,
-  makeBackup, memoEntries, memoOf, nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
+  makeBackup, memoEntries, memoOf, nudgeLines, nudgeShown, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDecidedNote, stepDoneRate, stepMiss, validateStore,
 } from "./core.js";
 import { INDUSTRY_OTHER_MAX, PROFILE_FIELDS, ROLE_FIELDS, TITLE_MAX, validateProfile } from "./profile.js";
 import {
@@ -200,10 +200,13 @@ function resumeDraft(saved) {
   }
 }
 
+// 再開した画面の最初に出すもの。何週間か空けて続きを開くことがあるので、相談を勧めるカードもここで判定する（出した合図は出さない）
 function resumedNote() {
-  return h("section", { class: "card" },
-    h("p", { class: "notice", style: "margin:0 0 10px" }, "途中から再開しました。入力していた内容を戻しています。"),
-    h("button", { onclick: () => { dropThisRound(); state.current = null; showHome(); } }, "最初からやり直す"));
+  return h("div", {},
+    h("section", { class: "card" },
+      h("p", { class: "notice", style: "margin:0 0 10px" }, "途中から再開しました。入力していた内容を戻しています。"),
+      h("button", { onclick: () => { dropThisRound(); state.current = null; showHome(); } }, "最初からやり直す")),
+    outsideNudgeCard(state.store.rounds.length + 1, () => {}));
 }
 
 // 途中の回をやめて、ホーム（はじめての回ならはじめの画面）へ戻る。入力と AI の返事は下書きに残り、
@@ -536,8 +539,7 @@ function showQuiz(resumed = false) {
   const startNotes = resumed ? [] : roundStartNotes(state.store.rounds); // 回の最初の問いに、一度だけ出す一言
   const examples = state.store.next_examples ?? q.examples;
   const adaptive = Boolean(state.store.next_deep);
-  // 途中から再開したときも出す（何週間か空けて続きを開くことがある。出した合図は nudgeToShow が除く）
-  let nudge = outsideNudgeCard(round, () => { nudge = null; });
+  let nudge = resumed ? null : outsideNudgeCard(round, () => { nudge = null; });
 
   // 1問ずつの順番。最後に「ひとこと／引っかかり」の画面が付く
   const steps = quizOrder(deepList.length).map((step) => step.type === "fixed"
@@ -694,7 +696,7 @@ function showQuiz(resumed = false) {
 
   if (resumed) answers = answersFromQuiz(draft.quiz, deepList.length, round, answers);
   else capture();
-  render(firstOpenStep(answers, deepList.length), null, resumed ? h("div", {}, resumedNote(), nudge) : null);
+  render(firstOpenStep(answers, deepList.length), null, resumed ? resumedNote() : null);
 }
 
 // 一人で回りにくくなった合図が出ていれば、コーチ（いなければ話せる相手）に話すことを勧めるカード。
@@ -702,7 +704,7 @@ function showQuiz(resumed = false) {
 function outsideNudgeCard(round, onClose) {
   const signals = nudgeToShow(outsideTalkSignals(state.store.rounds, localDate()), state.store.outside_nudge, round);
   if (!signals.length) return null;
-  state.store.outside_nudge = { round, kinds: signals.map((s) => s.kind) };
+  state.store.outside_nudge = nudgeShown(state.store.outside_nudge, round, signals);
   save().catch(() => {});
   const ok = h("button", {}, "わかりました");
   const card = h("section", { class: "card", "aria-label": NUDGE_TITLE },
@@ -908,7 +910,7 @@ function showReflect(resumed = false) {
   showLeft();
   const err = h("div");
   // 一人で回りにくくなった合図は、いつもの回と同じく回の最初に出す（気力の落ちた人ほど、こちらを選びやすいため）
-  const nudge = outsideNudgeCard(round, () => {});
+  const nudge = resumed ? null : outsideNudgeCard(round, () => {});
 
   const send = h("button", { class: "primary" }, "整理する");
   send.addEventListener("click", () => busy(send, "AIが読んでいます…（15秒ほど）", async () => {

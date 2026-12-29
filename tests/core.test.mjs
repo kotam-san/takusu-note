@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   BACKUP_MAX_CHARS, lessonFollowUp, REFLECT_ITEM_MAX, REFLECT_ITEMS_MAX, REFLECT_TEXT_MAX, clipReflection, isShort, scoredRounds, shortStreak, answersFromQuiz, answersToQuiz, changeSinceFirst, clipDiagnosis, clipLesson, deepForRound, diagnosisEntries, diagnosisNotes, draftMatches, draftShelf, emptyAnswers, emptyStore, firstOpenStep, gapDays, homeNotes, lastMemo, makeBackup, memoEntries, memoOf,
-  nudgeLines, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
+  nudgeLines, nudgeShown, nudgeToShow, outsideTalkSignals, quizOrder, readBackup, roundMemos, roundStartNotes, roundSummary, sameStore, sampleAnswers, scoreOf, seriesByAxis, setMemo, setScore, stepDoneRate, stepMiss, trailingDone, validateStore,
 } from "../docs/core.js";
 import { AXIS_NAMES, CHEERS, CHEER_GAP_DAYS, DEEP_BY_ROUND, MEMO_FROM_ROUND, MEMO_MAX, QUESTIONS, SAMPLE } from "../docs/questions.js";
 
@@ -117,7 +117,7 @@ test("記録の検証：見立ては無くても通り（古い記録）、形�
   assert.ok(check(round(2, S)));
   assert.ok(check(round(2, S, { diagnosis: { summary: "今の状態", notes: NOTES } })));
   assert.ok(check(round(2, S, { diagnosis: { summary: "", notes: { C: "所見だけ" } } })));
-  const bads = ["見立て", null, [], {}, { summary: "今の状態" }, { summary: 1, notes: {} }, { summary: "あ".repeat(601), notes: {} },
+  const bads = ["見立て", [], {}, { summary: "今の状態" }, { summary: 1, notes: {} }, { summary: "あ".repeat(601), notes: {} },
     { summary: "今の状態", notes: { A: "い".repeat(401) } }, { summary: "今の状態", notes: { A: 1 } }, { summary: "今の状態", notes: { Z: "知らない軸" } }, { summary: "今の状態", notes: ["所見"] }];
   for (const diagnosis of bads) assert.equal(check(round(2, S, { diagnosis })), null, JSON.stringify(diagnosis));
   const reflection = { text: "振り返り", events: [], did: [], insights: [] };
@@ -507,6 +507,24 @@ test("これまでのメモ：新しい回が先。1つの回の中は、推移�
 });
 
 // ---------------------------------------------------------------- 記録のバックアップ
+
+test("見立ての null は、無いのと同じ（ほかの項目と同じ扱い。記録ごと断らない）", () => {
+  const store = { ...emptyStore(), rounds: [round(1, { A: 1, B: 2, C: 3, D: 4 }, { diagnosis: null })] };
+  assert.notEqual(validateStore(store), null);
+  assert.deepEqual(diagnosisEntries(store.rounds), []);
+});
+
+test("相談を勧めるカードの印：同じ回で出した合図は積み重ね、再開しても交互に出さない", () => {
+  const miss = { kind: "miss" }, gap = { kind: "gap", days: 30 };
+  let last = nudgeShown(null, 4, [miss]);
+  assert.deepEqual(last, { round: 4, kinds: ["miss"] });
+  assert.deepEqual(nudgeToShow([miss, gap], last, 4), [gap]);
+  last = nudgeShown(last, 4, [gap]);
+  assert.deepEqual(last, { round: 4, kinds: ["miss", "gap"] });
+  assert.deepEqual(nudgeToShow([miss, gap], last, 4), []);
+  assert.deepEqual(nudgeShown(last, 5, [gap]), { round: 5, kinds: ["gap"] }); // 次の回は新しく数える
+  assert.notEqual(validateStore({ ...emptyStore(), outside_nudge: last }), null);
+});
 
 // 保存の置き場所の代わり。fail に入れた操作（getItem・setItem・removeItem）だけ失敗する
 const fakeBox = (fail = []) => {
