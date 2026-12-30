@@ -14,6 +14,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { InputError, OutputError, makeHandlers } from "../worker/src/handlers.js";
+import { flattenSchema, unflatten } from "./schema.mjs";
 import { missDetail, stepMiss, validateStore } from "../docs/core.js";
 import { profileText, validateProfile } from "../docs/profile.js";
 import { AXIS_NAMES, CONCERN_KINDS } from "../docs/questions.js";
@@ -109,7 +110,7 @@ export function claudeArgs(system, schema) {
     "-p", "--output-format", "json",
     "--model", MODEL,
     "--system-prompt", system,
-    "--json-schema", JSON.stringify(schema),
+    "--json-schema", JSON.stringify(flattenSchema(schema)), // 入れ子のまま渡すと、答えが壊れることがある（schema.mjs）
     "--tools", "",
     "--permission-mode", "dontAsk",
     "--strict-mcp-config", "--mcp-config", EMPTY_MCP,
@@ -165,7 +166,7 @@ function runClaude(system, content, schema, signal) {
       if (data.is_error || data.subtype !== "success" || data.structured_output == null) {
         return reject(new OutputError("no structured_output"));
       }
-      resolve(data.structured_output);
+      resolve(unflatten(schema, data.structured_output));
     }));
     child.stdin.end(content);
   });
